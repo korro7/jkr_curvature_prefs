@@ -2,8 +2,9 @@
 
 #include <cmath>
 #include <cstring>
-#include <fstream>
+#include <iostream>
 #include <string>
+#include <vector>
 
 #include "IPluginContactModelV2_3_0.h"
 #include "PluginContactModelCore.h"
@@ -123,6 +124,52 @@ struct ForceResult
     double normalY;
     double normalZ;
 };
+
+static std::string fullPath(const char* path)
+{
+    const DWORD required = GetFullPathNameA(path, 0, nullptr, nullptr);
+    if (required == 0)
+    {
+        return path;
+    }
+
+    std::vector<char> buffer(required);
+    if (GetFullPathNameA(path, required, buffer.data(), nullptr) == 0)
+    {
+        return path;
+    }
+
+    return buffer.data();
+}
+
+static double magnitude(const ForceResult& result)
+{
+    return std::sqrt(result.normalX * result.normalX +
+                     result.normalY * result.normalY +
+                     result.normalZ * result.normalZ);
+}
+
+static bool isFinite(const ForceResult& result)
+{
+    return result.ok && std::isfinite(result.normalX) &&
+           std::isfinite(result.normalY) && std::isfinite(result.normalZ);
+}
+
+static void expect(bool condition, const char* description, int& failures)
+{
+    std::cout << (condition ? "PASS: " : "FAIL: ") << description << "\n";
+    if (!condition)
+    {
+        ++failures;
+    }
+}
+
+static void printResult(const char* name, const ForceResult& result)
+{
+    std::cout << name << " ok=" << result.ok << " normal=("
+              << result.normalX << "," << result.normalY << ","
+              << result.normalZ << ")\n";
+}
 
 static ForceResult runCase(NApiCm::IPluginContactModelV2_3_0* plugin,
                            NApiCore::ICustomPropertyDataApi_1_0* elem2PropData,
@@ -281,16 +328,23 @@ static ForceResult runCase(NApiCm::IPluginContactModelV2_3_0* plugin,
     return forceResult;
 }
 
-int main()
+int main(int argc, char* argv[])
 {
-    std::ofstream log("D:\\wzh_pro\\jkr_src_2010_10\\verify_contact_radius_result.txt");
-    const char* dllPath = "D:\\wzh_pro\\EDEM\\EDEM\\lib\\ContactModels\\JKR.dll";
-    const char* prefPath = "D:\\wzh_pro\\EDEM\\EDEM\\lib\\ContactModels\\jkr_prefs.txt";
+    if (argc != 3)
+    {
+        std::cerr << "Usage: " << argv[0] << " <plugin.dll> <jkr_prefs.txt>\n";
+        return 64;
+    }
+
+    const char* dllPath = argv[1];
+    const char* prefPath = argv[2];
+    std::cout << "DLL under test: " << fullPath(dllPath) << "\n";
+    std::cout << "Preferences under test: " << fullPath(prefPath) << "\n";
 
     HMODULE module = LoadLibraryA(dllPath);
     if (!module)
     {
-        log << "LoadLibrary failed: " << GetLastError() << "\n";
+        std::cerr << "LoadLibrary failed: " << GetLastError() << "\n";
         return 1;
     }
 
@@ -301,26 +355,32 @@ int main()
 
     if (!getInstance || !releaseInstance)
     {
-        log << "Failed to resolve plugin exports.\n";
+        std::cerr << "Failed to resolve plugin exports.\n";
         FreeLibrary(module);
-        return 1;
+        return 2;
     }
 
     NApiCm::IPluginContactModel* base = getInstance();
     auto* plugin = dynamic_cast<NApiCm::IPluginContactModelV2_3_0*>(base);
     if (!plugin)
     {
-        log << "Plugin cast failed.\n";
+        std::cerr << "Plugin cast failed.\n";
         releaseInstance(base);
         FreeLibrary(module);
-        return 1;
+        return 3;
     }
 
     DummyApiManager apiManager;
     char customMsg[NApi::ERROR_MSG_MAX_LENGTH];
     std::memset(customMsg, 0, sizeof(customMsg));
     bool setupOk = plugin->setup(apiManager, prefPath, customMsg);
-    log << "setupOk=" << (setupOk ? "true" : "false") << "\n";
+    if (!setupOk)
+    {
+        std::cerr << "Plugin setup failed: " << customMsg << "\n";
+        releaseInstance(base);
+        FreeLibrary(module);
+        return 4;
+    }
 
     DummyCustomPropertyData propData;
 
@@ -330,18 +390,29 @@ int main()
     ForceResult radius3ShellOnly = runCase(plugin, &propData, "blade", 3.01, 3.0, 3.01, 3.0, 1.0e-3, -9.0e-3);
     ForceResult radius3NearPhysical = runCase(plugin, &propData, "blade", 3.01, 3.0, 3.01, 3.0, 1.01e-2, 1.0e-4);
 
-    log << "physicalOnly ok=" << physicalOnly.ok << " normal=("
-        << physicalOnly.normalX << "," << physicalOnly.normalY << "," << physicalOnly.normalZ << ")\n";
-    log << "shellOnly ok=" << shellOnly.ok << " normal=("
-        << shellOnly.normalX << "," << shellOnly.normalY << "," << shellOnly.normalZ << ")\n";
-    log << "shellAndPhysical ok=" << shellAndPhysical.ok << " normal=("
-        << shellAndPhysical.normalX << "," << shellAndPhysical.normalY << "," << shellAndPhysical.normalZ << ")\n";
-    log << "radius3ShellOnly ok=" << radius3ShellOnly.ok << " normal=("
-        << radius3ShellOnly.normalX << "," << radius3ShellOnly.normalY << "," << radius3ShellOnly.normalZ << ")\n";
-    log << "radius3NearPhysical ok=" << radius3NearPhysical.ok << " normal=("
-        << radius3NearPhysical.normalX << "," << radius3NearPhysical.normalY << "," << radius3NearPhysical.normalZ << ")\n";
+    printResult("physicalOnly", physicalOnly);
+    printResult("shellOnly", shellOnly);
+    printResult("shellAndPhysical", shellAndPhysical);
+    printResult("radius3ShellOnly", radius3ShellOnly);
+    printResult("radius3NearPhysical", radius3NearPhysical);
+
+    int failures = 0;
+    expect(isFinite(physicalOnly) && isFinite(shellOnly) &&
+           isFinite(shellAndPhysical) && isFinite(radius3ShellOnly) &&
+           isFinite(radius3NearPhysical),
+           "all contact-radius cases return finite successful results", failures);
+    expect(magnitude(physicalOnly) > 0.0,
+           "physical overlap produces a contact force", failures);
+    expect(magnitude(shellOnly) == 0.0,
+           "contact shell alone produces no force on first approach", failures);
+    expect(magnitude(shellAndPhysical) > 0.0,
+           "physical overlap inside the shell produces a contact force", failures);
+    expect(magnitude(radius3ShellOnly) == 0.0,
+           "large-radius contact shell alone produces no force", failures);
+    expect(magnitude(radius3NearPhysical) > 0.0,
+           "large-radius physical overlap produces a contact force", failures);
 
     releaseInstance(base);
     FreeLibrary(module);
-    return 0;
+    return failures == 0 ? 0 : 10;
 }

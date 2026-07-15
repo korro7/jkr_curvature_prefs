@@ -1,8 +1,9 @@
 #include <windows.h>
 
 #include <cstring>
-#include <fstream>
 #include <iostream>
+#include <string>
+#include <vector>
 
 #include "IPluginContactModelV2_3_0.h"
 #include "PluginContactModelCore.h"
@@ -39,17 +40,41 @@ public:
     }
 };
 
-int main()
+static std::string fullPath(const char* path)
 {
-    const char* dllPath = "D:\\wzh_pro\\EDEM\\EDEM\\lib\\ContactModels\\JKR.dll";
-    const char* prefPath = "D:\\wzh_pro\\EDEM\\EDEM\\lib\\ContactModels\\jkr_prefs.txt";
+    const DWORD required = GetFullPathNameA(path, 0, nullptr, nullptr);
+    if (required == 0)
+    {
+        return path;
+    }
 
-    std::ofstream log("D:\\wzh_pro\\jkr_src_2010_10\\verify_jkr_setup_result.txt");
+    std::vector<char> buffer(required);
+    if (GetFullPathNameA(path, required, buffer.data(), nullptr) == 0)
+    {
+        return path;
+    }
+
+    return buffer.data();
+}
+
+int main(int argc, char* argv[])
+{
+    if (argc != 3)
+    {
+        std::cerr << "Usage: " << argv[0] << " <plugin.dll> <jkr_prefs.txt>\n";
+        return 64;
+    }
+
+    const char* dllPath = argv[1];
+    const char* prefPath = argv[2];
+    std::cout << "DLL under test: " << fullPath(dllPath) << "\n";
+    std::cout << "Preferences under test: " << fullPath(prefPath) << "\n";
+    std::cout.flush();
 
     HMODULE module = LoadLibraryA(dllPath);
     if (!module)
     {
-        log << "LoadLibrary failed: " << GetLastError() << "\n";
+        std::cerr << "LoadLibrary failed: " << GetLastError() << "\n";
         return 1;
     }
 
@@ -60,19 +85,19 @@ int main()
 
     if (!getInstance || !releaseInstance)
     {
-        log << "Failed to resolve plugin exports.\n";
+        std::cerr << "Failed to resolve plugin exports.\n";
         FreeLibrary(module);
-        return 1;
+        return 2;
     }
 
     NApiCm::IPluginContactModel* base = getInstance();
     auto* plugin = dynamic_cast<NApiCm::IPluginContactModelV2_3_0*>(base);
     if (!plugin)
     {
-        log << "Plugin is not IPluginContactModelV2_3_0.\n";
+        std::cerr << "Plugin is not IPluginContactModelV2_3_0.\n";
         releaseInstance(base);
         FreeLibrary(module);
-        return 1;
+        return 3;
     }
 
     char prefFileName[NApi::FILE_PATH_MAX_LENGTH];
@@ -83,13 +108,19 @@ int main()
     std::memset(customMsg, 0, sizeof(customMsg));
 
     DummyApiManager apiManager;
-    bool ok = plugin->setup(apiManager, prefPath, customMsg);
+    const bool ok = plugin->setup(apiManager, prefPath, customMsg);
 
-    log << "getPreferenceFileName: " << prefFileName << "\n";
-    log << "setup returned: " << (ok ? "true" : "false") << "\n";
-    log << "customMsg: " << customMsg << "\n";
+    std::cout << "getPreferenceFileName: " << prefFileName << "\n";
+    std::cout << "setup returned: " << (ok ? "true" : "false") << "\n";
+    std::cout << "customMsg: " << customMsg << "\n";
+
+    const bool preferenceNameOk = std::strcmp(prefFileName, "jkr_prefs.txt") == 0;
+    std::cout << (preferenceNameOk ? "PASS: " : "FAIL: ")
+              << "plugin declares jkr_prefs.txt\n";
+    std::cout << (ok ? "PASS: " : "FAIL: ") << "plugin setup succeeds\n";
+    std::cout.flush();
 
     releaseInstance(base);
     FreeLibrary(module);
-    return ok ? 0 : 2;
+    return ok && preferenceNameOk ? 0 : 4;
 }
