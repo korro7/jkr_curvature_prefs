@@ -1,14 +1,50 @@
 from __future__ import annotations
 
 import argparse
+import math
 from pathlib import Path
+import re
 
 
 PREFS_FILE = "jkr_prefs.txt"
+_FINITE_DOUBLE_PATTERN = re.compile(
+    r"^[+-]?(?:(?:[0-9]+(?:\.[0-9]*)?)|(?:\.[0-9]+))(?:[eE][+-]?[0-9]+)?$"
+)
+
+
+def _validate_record(line: str) -> tuple[str, str, float]:
+    parts = line.split()
+    if len(parts) != 2:
+        raise ValueError(
+            "expected exactly 'materialA:materialB nonNegativeSurfaceEnergy'"
+        )
+
+    pair, surface_energy_text = parts
+    if pair.count(":") != 1:
+        raise ValueError("material pair must contain exactly one ':' separator")
+
+    surf_a, surf_b = pair.split(":", 1)
+    if not surf_a or not surf_b:
+        raise ValueError("both material names in the pair must be non-empty")
+
+    if not _FINITE_DOUBLE_PATTERN.fullmatch(surface_energy_text):
+        raise ValueError("surface energy is not a valid double")
+
+    try:
+        surface_energy = float(surface_energy_text)
+    except ValueError as error:
+        raise ValueError("surface energy is not a valid double") from error
+
+    if not math.isfinite(surface_energy):
+        raise ValueError("surface energy must be finite")
+    if surface_energy < 0.0:
+        raise ValueError("surface energy must be non-negative")
+
+    return surf_a, surf_b, surface_energy
 
 
 def parse_prefs_file(pref_file: str) -> int:
-    """Mimic the plugin's setup() file-open behavior and show what path was used."""
+    """Validate a JKR preference file and return a process-compatible status."""
     print(f"Requested prefFile: {pref_file}")
     print(f"Current working dir: {Path.cwd()}")
 
@@ -23,33 +59,49 @@ def parse_prefs_file(pref_file: str) -> int:
         print("OPEN FAILED: requested path is not a regular file.")
         return 1
 
+    records: list[tuple[int, str, str, float]] = []
+    errors: list[str] = []
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            for line_no, raw_line in enumerate(handle, start=1):
+                # The plugin treats everything after '#' as a comment.
+                line = raw_line.split("#", 1)[0].strip()
+                if not line:
+                    continue
+
+                try:
+                    surf_a, surf_b, surface_energy = _validate_record(line)
+                except ValueError as error:
+                    errors.append(f"line {line_no}: {error} -> {line}")
+                    continue
+
+                records.append((line_no, surf_a, surf_b, surface_energy))
+    except (OSError, UnicodeError) as error:
+        print(f"READ FAILED: {error}")
+        return 1
+
     print("OPEN OK")
     print("Parsed records:")
+    for line_no, surf_a, surf_b, surface_energy in records:
+        print(
+            f"  line {line_no}: surfA={surf_a}, surfB={surf_b}, "
+            f"surfaceEnergy={surface_energy}"
+        )
 
-    count = 0
-    with path.open("r", encoding="utf-8") as handle:
-        for line_no, raw_line in enumerate(handle, start=1):
-            line = raw_line.strip()
-            if not line:
-                continue
+    if errors:
+        print("INVALID RECORDS:")
+        for error in errors:
+            print(f"  {error}")
 
-            parts = line.split()
-            if len(parts) != 2:
-                print(f"  line {line_no}: invalid format -> {raw_line.rstrip()}")
-                continue
+    print(f"Total parsed records: {len(records)}")
+    if not records:
+        print("VALIDATION FAILED: no valid preference records were found.")
+        return 1
+    if errors:
+        print("VALIDATION FAILED: one or more preference records are invalid.")
+        return 1
 
-            pair, surface_energy = parts
-            if ":" not in pair:
-                print(f"  line {line_no}: missing ':' -> {raw_line.rstrip()}")
-                continue
-
-            surf_a, surf_b = pair.split(":", 1)
-            print(
-                f"  line {line_no}: surfA={surf_a}, surfB={surf_b}, surfaceEnergy={surface_energy}"
-            )
-            count += 1
-
-    print(f"Total parsed records: {count}")
+    print("VALIDATION OK")
     return 0
 
 
