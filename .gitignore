@@ -1,4 +1,7 @@
 .vs/
+.verification/
+__pycache__/
+*.pyc
 x64/
 jkr_src_2010_10/x64/
 111_data/
