@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <fstream>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -430,14 +429,20 @@ static double criticalSeparation(double radius, double surfaceEnergy)
 
 int main(int argc, char* argv[])
 {
-    const char* dllPath = argc > 1
-        ? argv[1]
-        : "D:\\wzh_pro\\jkr_src_2010_10\\x64\\Release\\jkr_src_2010_10.dll";
-    const char* prefPath = argc > 2
-        ? argv[2]
-        : "D:\\wzh_pro\\jkr_src_2010_10\\jkr_prefs.txt";
-    std::ofstream log("D:\\wzh_pro\\jkr_src_2010_10\\verify_final_jkr_result.txt");
+    if (argc != 3)
+    {
+        std::cerr << "Usage: " << (argc > 0 ? argv[0] : "verify_final_jkr")
+                  << " <plugin-dll> <preferences-file>\n";
+        return 2;
+    }
+
+    const char* dllPath = argv[1];
+    const char* prefPath = argv[2];
+    std::ostream& log = std::cout;
     int failures = 0;
+
+    log << "DLL path: " << dllPath << "\n";
+    log << "Preferences path: " << prefPath << "\n";
 
     const auto check = [&](bool condition, const std::string& description)
     {
