@@ -44,6 +44,13 @@ namespace
         return std::isfinite(value) && value > 0.0;
     }
 
+    bool isFiniteVector(const CSimple3DVector& value)
+    {
+        return std::isfinite(value.dx()) &&
+               std::isfinite(value.dy()) &&
+               std::isfinite(value.dz());
+    }
+
     double effectivePropertyValue(NApiCore::ICustomPropertyDataApi_1_0* data,
                                   const char* name,
                                   unsigned int element)
@@ -70,9 +77,11 @@ namespace
 
         const double* value = data->getValue(name);
         double* delta = data->getDelta(name);
-        if (value != 0 && delta != 0)
+        if (value != 0 && delta != 0 && std::isfinite(value[element]))
         {
-            delta[element] += target - (value[element] + delta[element]);
+            // Assign rather than increment.  A non-finite accumulated delta
+            // must not prevent a recoverable history value from being reset.
+            delta[element] = target - value[element];
         }
     }
 
@@ -577,31 +586,35 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
     (void)elem1ContactRadius;
     (void)elem2ContactRadius;
 
-    calculatedNormalForceX = 0.0;
-    calculatedNormalForceY = 0.0;
-    calculatedNormalForceZ = 0.0;
-    calculatedUnsymNormalForceX = 0.0;
-    calculatedUnsymNormalForceY = 0.0;
-    calculatedUnsymNormalForceZ = 0.0;
-    calculatedTangentialForceX = 0.0;
-    calculatedTangentialForceY = 0.0;
-    calculatedTangentialForceZ = 0.0;
-    calculatedUnsymTangentialForceX = 0.0;
-    calculatedUnsymTangentialForceY = 0.0;
-    calculatedUnsymTangentialForceZ = 0.0;
-    calculatedElem1AdditionalTorqueX = 0.0;
-    calculatedElem1AdditionalTorqueY = 0.0;
-    calculatedElem1AdditionalTorqueZ = 0.0;
-    calculatedElem1UnsymAdditionalTorqueX = 0.0;
-    calculatedElem1UnsymAdditionalTorqueY = 0.0;
-    calculatedElem1UnsymAdditionalTorqueZ = 0.0;
-    calculatedElem2AdditionalTorqueX = 0.0;
-    calculatedElem2AdditionalTorqueY = 0.0;
-    calculatedElem2AdditionalTorqueZ = 0.0;
-    calculatedElem2UnsymAdditionalTorqueX = 0.0;
-    calculatedElem2UnsymAdditionalTorqueY = 0.0;
-    calculatedElem2UnsymAdditionalTorqueZ = 0.0;
-    calculatedChargeMovedToElem1 = 0.0;
+    const auto resetCalculatedOutputs = [&]()
+    {
+        calculatedNormalForceX = 0.0;
+        calculatedNormalForceY = 0.0;
+        calculatedNormalForceZ = 0.0;
+        calculatedUnsymNormalForceX = 0.0;
+        calculatedUnsymNormalForceY = 0.0;
+        calculatedUnsymNormalForceZ = 0.0;
+        calculatedTangentialForceX = 0.0;
+        calculatedTangentialForceY = 0.0;
+        calculatedTangentialForceZ = 0.0;
+        calculatedUnsymTangentialForceX = 0.0;
+        calculatedUnsymTangentialForceY = 0.0;
+        calculatedUnsymTangentialForceZ = 0.0;
+        calculatedElem1AdditionalTorqueX = 0.0;
+        calculatedElem1AdditionalTorqueY = 0.0;
+        calculatedElem1AdditionalTorqueZ = 0.0;
+        calculatedElem1UnsymAdditionalTorqueX = 0.0;
+        calculatedElem1UnsymAdditionalTorqueY = 0.0;
+        calculatedElem1UnsymAdditionalTorqueZ = 0.0;
+        calculatedElem2AdditionalTorqueX = 0.0;
+        calculatedElem2AdditionalTorqueY = 0.0;
+        calculatedElem2AdditionalTorqueZ = 0.0;
+        calculatedElem2UnsymAdditionalTorqueX = 0.0;
+        calculatedElem2UnsymAdditionalTorqueY = 0.0;
+        calculatedElem2UnsymAdditionalTorqueZ = 0.0;
+        calculatedChargeMovedToElem1 = 0.0;
+    };
+    resetCalculatedOutputs();
     const auto resetContactHistory = [&]()
     {
         tangentialPhysicalOverlapX = 0.0;
@@ -621,12 +634,65 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
         setPropertyValue(contactPropData, ROLLING_TORQUE_LIMIT_PROPERTY.c_str(), 0, 0.0);
     };
 
-    if (!std::isfinite(normalPhysicalOverlap) ||
-        !isPositiveFinite(elem1PhysicalRadius) ||
+    const auto rejectNonFiniteState = [&]() -> NApi::ECalculateResult
+    {
+        resetCalculatedOutputs();
+        resetContactHistory();
+        return eError;
+    };
+
+    const double finiteModelInputs[] = {
+        time, timestep,
+        elem1Mass,
+        elem1MoIX, elem1MoIY, elem1MoIZ,
+        elem1ShearMod, elem2ShearMod,
+        elem1Poisson, elem2Poisson,
+        elem1PhysicalRadius,
+        elem1PosX, elem1PosY, elem1PosZ,
+        contactPointX, contactPointY, contactPointZ,
+        elem1ContactPointVelX, elem1ContactPointVelY,
+        elem1ContactPointVelZ,
+        elem2ContactPointVelX, elem2ContactPointVelY,
+        elem2ContactPointVelZ,
+        elem1AngVelX, elem1AngVelY, elem1AngVelZ,
+        elem2AngVelX, elem2AngVelY, elem2AngVelZ,
+        coeffRest, staticFriction, rollingFriction,
+        normalPhysicalOverlap,
+        tangentialPhysicalOverlapX, tangentialPhysicalOverlapY,
+        tangentialPhysicalOverlapZ
+    };
+    for (unsigned int input = 0;
+         input < sizeof(finiteModelInputs) / sizeof(finiteModelInputs[0]);
+         ++input)
+    {
+        if (!std::isfinite(finiteModelInputs[input]))
+        {
+            return rejectNonFiniteState();
+        }
+    }
+    if (elem2IsSurf)
+    {
+        const double finiteSecondParticleInputs[] = {
+            elem2Mass,
+            elem2MoIX, elem2MoIY, elem2MoIZ,
+            elem2PhysicalRadius
+        };
+        for (unsigned int input = 0;
+             input < sizeof(finiteSecondParticleInputs) /
+                     sizeof(finiteSecondParticleInputs[0]);
+             ++input)
+        {
+            if (!std::isfinite(finiteSecondParticleInputs[input]))
+            {
+                return rejectNonFiniteState();
+            }
+        }
+    }
+
+    if (!isPositiveFinite(elem1PhysicalRadius) ||
         (elem2IsSurf && !isPositiveFinite(elem2PhysicalRadius)) ||
         !isPositiveFinite(elem1ShearMod) ||
-        !isPositiveFinite(elem2ShearMod) ||
-        !std::isfinite(elem1Poisson) || !std::isfinite(elem2Poisson))
+        !isPositiveFinite(elem2ShearMod))
     {
         resetContactHistory();
         return eSuccess;
@@ -635,13 +701,22 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
     CSimple3DVector unitCPVect =
         CSimple3DPoint(contactPointX, contactPointY, contactPointZ) -
         CSimple3DPoint(elem1PosX, elem1PosY, elem1PosZ);
-    if (!std::isfinite(unitCPVect.lengthSquared()) ||
-        unitCPVect.lengthSquared() <= VECTOR_EPS_SQUARED)
+    const double contactDirectionLengthSquared = unitCPVect.lengthSquared();
+    if (!isFiniteVector(unitCPVect) ||
+        !std::isfinite(contactDirectionLengthSquared))
+    {
+        return rejectNonFiniteState();
+    }
+    if (contactDirectionLengthSquared <= VECTOR_EPS_SQUARED)
     {
         resetContactHistory();
         return eSuccess;
     }
     unitCPVect.normalise();
+    if (!isFiniteVector(unitCPVect))
+    {
+        return rejectNonFiniteState();
+    }
 
     const CSimple3DVector relVel =
         CSimple3DVector(elem1ContactPointVelX, elem1ContactPointVelY,
@@ -652,6 +727,12 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
     const CSimple3DVector relVel_t = relVel - relVel_n;
     const CSimple3DVector angVel1(elem1AngVelX, elem1AngVelY, elem1AngVelZ);
     const CSimple3DVector angVel2(elem2AngVelX, elem2AngVelY, elem2AngVelZ);
+    if (!isFiniteVector(relVel) || !isFiniteVector(relVel_n) ||
+        !isFiniteVector(relVel_t) || !isFiniteVector(angVel1) ||
+        !isFiniteVector(angVel2))
+    {
+        return rejectNonFiniteState();
+    }
 
     // elem2IsSurf is true for a second particle surface and false for geometry.
     const double nEquivRadius = elem2IsSurf
@@ -666,6 +747,11 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
 
     const double nYoungsMod1 = 2.0 * (1.0 + elem1Poisson) * elem1ShearMod;
     const double nYoungsMod2 = 2.0 * (1.0 + elem2Poisson) * elem2ShearMod;
+    if (!std::isfinite(nEquivRadius) || !std::isfinite(nEquivMass) ||
+        !std::isfinite(nYoungsMod1) || !std::isfinite(nYoungsMod2))
+    {
+        return rejectNonFiniteState();
+    }
     if (!isPositiveFinite(nEquivRadius) || !isPositiveFinite(nEquivMass) ||
         !isPositiveFinite(nYoungsMod1) || !isPositiveFinite(nYoungsMod2))
     {
@@ -679,6 +765,10 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
     const double inverseShear =
         (2.0 - elem1Poisson) / elem1ShearMod +
         (2.0 - elem2Poisson) / elem2ShearMod;
+    if (!std::isfinite(inverseYoungs) || !std::isfinite(inverseShear))
+    {
+        return rejectNonFiniteState();
+    }
     if (!isPositiveFinite(inverseYoungs) || !isPositiveFinite(inverseShear))
     {
         resetContactHistory();
@@ -687,14 +777,26 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
 
     const double nEquivYoungsMod = 1.0 / inverseYoungs;
     const double nEquivShearMod = 1.0 / inverseShear;
+    if (!std::isfinite(nEquivYoungsMod) || !std::isfinite(nEquivShearMod))
+    {
+        return rejectNonFiniteState();
+    }
     double nSurfaceEnergy = m_cohesiveItems.getCohesion(elem1Type, elem2Type);
-    if (!std::isfinite(nSurfaceEnergy) || nSurfaceEnergy < 0.0)
+    if (!std::isfinite(nSurfaceEnergy))
+    {
+        return rejectNonFiniteState();
+    }
+    if (nSurfaceEnergy < 0.0)
     {
         nSurfaceEnergy = 0.0;
     }
 
     const double storedState = effectivePropertyValue(
         contactPropData, CONTACT_STATE_PROPERTY.c_str(), 0);
+    if (!std::isfinite(storedState))
+    {
+        return rejectNonFiniteState();
+    }
     bool contactEstablished = storedState > 0.5;
     double contactPatchRadius = 0.0;
     double criticalSeparation = 0.0;
@@ -734,6 +836,10 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
         ? std::min(elem1PhysicalRadius, elem2PhysicalRadius)
         : elem1PhysicalRadius;
     contactPatchRadius = std::min(contactPatchRadius, maximumPhysicalPatch);
+    if (!std::isfinite(contactPatchRadius))
+    {
+        return rejectNonFiniteState();
+    }
     if (!isPositiveFinite(contactPatchRadius))
     {
         resetContactHistory();
@@ -747,8 +853,12 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
     double cohesionForce = nSurfaceEnergy > 0.0
         ? 4.0 * std::sqrt(PI * nSurfaceEnergy * nEquivYoungsMod * patchCubed)
         : 0.0;
-    if (!std::isfinite(hertzForce) || !std::isfinite(cohesionForce) ||
-        hertzForce < 0.0 || cohesionForce < 0.0)
+    if (!std::isfinite(patchCubed) || !std::isfinite(hertzForce) ||
+        !std::isfinite(cohesionForce))
+    {
+        return rejectNonFiniteState();
+    }
+    if (hertzForce < 0.0 || cohesionForce < 0.0)
     {
         resetContactHistory();
         return eSuccess;
@@ -762,6 +872,10 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
         dampingRatio = -restitutionLog /
             std::sqrt(restitutionLog * restitutionLog + PI * PI);
     }
+    if (!std::isfinite(dampingRatio))
+    {
+        return rejectNonFiniteState();
+    }
 
     // The JKR patch remains finite for negative physical overlap, so it also
     // controls normal and tangential stiffness during adhesive unloading.
@@ -774,6 +888,14 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
     const CSimple3DVector actualNormalForce =
         elasticNormalForce + dissipativeNormalForce;
 
+    if (!std::isfinite(normalStiffness) || !std::isfinite(normalDamping) ||
+        !isFiniteVector(dissipativeNormalForce) ||
+        !isFiniteVector(elasticNormalForce) ||
+        !isFiniteVector(actualNormalForce))
+    {
+        return rejectNonFiniteState();
+    }
+
     calculatedNormalForceX = actualNormalForce.dx();
     calculatedNormalForceY = actualNormalForce.dy();
     calculatedNormalForceZ = actualNormalForce.dz();
@@ -785,6 +907,10 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
                                       tangentialPhysicalOverlapY,
                                       tangentialPhysicalOverlapZ);
     tangentialOverlap -= unitCPVect * tangentialOverlap.dot(unitCPVect);
+    if (!isFiniteVector(tangentialOverlap))
+    {
+        return rejectNonFiniteState();
+    }
     const double tangentialStiffness =
         8.0 * nEquivShearMod * contactPatchRadius;
     const double tangentialDamping =
@@ -799,10 +925,24 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
     const double tangentialForceLimit =
         std::max(0.0, staticFriction) * hertzForce;
 
+    if (!std::isfinite(tangentialStiffness) ||
+        !std::isfinite(tangentialDamping) ||
+        !isFiniteVector(elasticTangentialForce) ||
+        !isFiniteVector(dampingTangentialForce) ||
+        !isFiniteVector(trialTangentialForce) ||
+        !std::isfinite(tangentialForceLimit))
+    {
+        return rejectNonFiniteState();
+    }
+
     CSimple3DVector actualTangentialForce = trialTangentialForce;
     CSimple3DVector dissipativeTangentialForce = dampingTangentialForce;
     bool tangentialSliding = false;
     const double trialTangentialMagnitude = trialTangentialForce.length();
+    if (!std::isfinite(trialTangentialMagnitude))
+    {
+        return rejectNonFiniteState();
+    }
     if (tangentialForceLimit <= 0.0)
     {
         tangentialSliding = trialTangentialMagnitude * trialTangentialMagnitude >
@@ -823,6 +963,13 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
         dissipativeTangentialForce = actualTangentialForce;
     }
 
+    if (!isFiniteVector(actualTangentialForce) ||
+        !isFiniteVector(dissipativeTangentialForce) ||
+        !isFiniteVector(tangentialOverlap))
+    {
+        return rejectNonFiniteState();
+    }
+
     calculatedTangentialForceX = actualTangentialForce.dx();
     calculatedTangentialForceY = actualTangentialForce.dy();
     calculatedTangentialForceZ = actualTangentialForce.dz();
@@ -835,14 +982,29 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
 
     CSimple3DVector rollingDisplacement = getVectorProperty(
         contactPropData, ROLLING_DISPLACEMENT_PROPERTY.c_str());
+    if (!isFiniteVector(rollingDisplacement))
+    {
+        return rejectNonFiniteState();
+    }
     rollingDisplacement -= unitCPVect * rollingDisplacement.dot(unitCPVect);
     const CSimple3DVector relativeAngularVelocity = angVel1 - angVel2;
     const CSimple3DVector rollingAngularVelocity = relativeAngularVelocity -
         unitCPVect * relativeAngularVelocity.dot(unitCPVect);
+    if (!isFiniteVector(rollingDisplacement) ||
+        !isFiniteVector(relativeAngularVelocity) ||
+        !isFiniteVector(rollingAngularVelocity))
+    {
+        return rejectNonFiniteState();
+    }
     const double rollingRadius = elem2IsSurf
         ? safeEquivalentRadius(elem1PhysicalRadius, elem2PhysicalRadius)
         : elem1PhysicalRadius;
     const double positiveRollingFriction = std::max(0.0, rollingFriction);
+    if (!std::isfinite(rollingRadius) ||
+        !std::isfinite(positiveRollingFriction))
+    {
+        return rejectNonFiniteState();
+    }
 
     double rollingStiffnessPerLength = 0.0;
     double rollingTorqueLimit = 0.0;
@@ -852,10 +1014,18 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
         {
             rollingDisplacement += rollingAngularVelocity *
                 (rollingRadius * timestep);
+            if (!isFiniteVector(rollingDisplacement))
+            {
+                return rejectNonFiniteState();
+            }
         }
 
         const double coulombRollingLimit =
             positiveRollingFriction * rollingRadius * hertzForce;
+        if (!std::isfinite(coulombRollingLimit))
+        {
+            return rejectNonFiniteState();
+        }
         if (nSurfaceEnergy > 0.0)
         {
             const double zeroOverlapPatch = std::cbrt(
@@ -866,6 +1036,11 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
             // analytical pull-off magnitude.
             const double normalLawPullOffForce =
                 3.0 * PI * nSurfaceEnergy * nEquivRadius;
+            if (!std::isfinite(zeroOverlapPatch) ||
+                !std::isfinite(normalLawPullOffForce))
+            {
+                return rejectNonFiniteState();
+            }
             if (isPositiveFinite(zeroOverlapPatch) &&
                 isPositiveFinite(normalLawPullOffForce))
             {
@@ -886,6 +1061,12 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
         }
     }
 
+    if (!std::isfinite(rollingStiffnessPerLength) ||
+        !std::isfinite(rollingTorqueLimit))
+    {
+        return rejectNonFiniteState();
+    }
+
     CSimple3DVector actualRollingTorque;
     CSimple3DVector dissipativeRollingTorque;
     bool rollingSlip = false;
@@ -895,11 +1076,25 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
         const double rollingAngularStiffness =
             rollingStiffnessPerLength * rollingRadius;
         double moment1 = (elem1MoIX + elem1MoIY + elem1MoIZ) / 3.0;
-        double moment2 = (elem2MoIX + elem2MoIY + elem2MoIZ) / 3.0;
+        double moment2 = 0.0;
+        if (elem2IsSurf)
+        {
+            moment2 = (elem2MoIX + elem2MoIY + elem2MoIZ) / 3.0;
+        }
+        if (!std::isfinite(rollingAngularStiffness) ||
+            !std::isfinite(moment1) ||
+            (elem2IsSurf && !std::isfinite(moment2)))
+        {
+            return rejectNonFiniteState();
+        }
         double equivalentMoment = moment1;
         if (elem2IsSurf && isPositiveFinite(moment1) && isPositiveFinite(moment2))
         {
             equivalentMoment = moment1 * moment2 / (moment1 + moment2);
+        }
+        if (!std::isfinite(equivalentMoment))
+        {
+            return rejectNonFiniteState();
         }
         if (!isPositiveFinite(equivalentMoment))
         {
@@ -917,6 +1112,15 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
         const CSimple3DVector trialRollingTorque =
             elasticRollingTorque + dampingRollingTorque;
         const double trialRollingMagnitude = trialRollingTorque.length();
+
+        if (!std::isfinite(rollingDamping) ||
+            !isFiniteVector(elasticRollingTorque) ||
+            !isFiniteVector(dampingRollingTorque) ||
+            !isFiniteVector(trialRollingTorque) ||
+            !std::isfinite(trialRollingMagnitude))
+        {
+            return rejectNonFiniteState();
+        }
 
         actualRollingTorque = trialRollingTorque;
         dissipativeRollingTorque = dampingRollingTorque;
@@ -936,6 +1140,14 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
     {
         rollingDisplacement = CSimple3DVector();
         rollingTorqueLimit = 0.0;
+    }
+
+    if (!isFiniteVector(rollingDisplacement) ||
+        !isFiniteVector(actualRollingTorque) ||
+        !isFiniteVector(dissipativeRollingTorque) ||
+        !std::isfinite(rollingTorqueLimit))
+    {
+        return rejectNonFiniteState();
     }
 
     setVectorProperty(contactPropData, ROLLING_DISPLACEMENT_PROPERTY.c_str(),
@@ -963,9 +1175,21 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
     {
         contactState += 4.0;
     }
+    const double actualTangentialMagnitude = actualTangentialForce.length();
+    const double actualNormalMagnitude = actualNormalForce.length();
+    const double contactSlipSpeed = relVel_t.length();
+    const double actualRollingMagnitude = actualRollingTorque.length();
+    if (!std::isfinite(contactState) ||
+        !std::isfinite(actualTangentialMagnitude) ||
+        !std::isfinite(actualNormalMagnitude) ||
+        !std::isfinite(contactSlipSpeed) ||
+        !std::isfinite(actualRollingMagnitude))
+    {
+        return rejectNonFiniteState();
+    }
     setPropertyValue(contactPropData, CONTACT_STATE_PROPERTY.c_str(), 0, contactState);
     setPropertyValue(contactPropData, ACTUAL_TANGENTIAL_FORCE_PROPERTY.c_str(), 0,
-                     actualTangentialForce.length());
+                     actualTangentialMagnitude);
     setPropertyValue(contactPropData, TANGENTIAL_FORCE_LIMIT_PROPERTY.c_str(), 0,
                      tangentialForceLimit);
     setPropertyValue(contactPropData, REPULSIVE_NORMAL_FORCE_PROPERTY.c_str(), 0,
@@ -973,33 +1197,61 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
     setPropertyValue(contactPropData, ADHESIVE_NORMAL_FORCE_PROPERTY.c_str(), 0,
                      cohesionForce);
     setPropertyValue(contactPropData, NET_NORMAL_FORCE_PROPERTY.c_str(), 0,
-                     actualNormalForce.length());
+                     actualNormalMagnitude);
     setPropertyValue(contactPropData, CONTACT_PATCH_RADIUS_PROPERTY.c_str(), 0,
                      contactPatchRadius);
     setPropertyValue(contactPropData, CONTACT_SLIP_SPEED_PROPERTY.c_str(), 0,
-                     relVel_t.length());
+                     contactSlipSpeed);
     setPropertyValue(contactPropData, ROLLING_TORQUE_PROPERTY.c_str(), 0,
-                     actualRollingTorque.length());
+                     actualRollingMagnitude);
     setPropertyValue(contactPropData, ROLLING_TORQUE_LIMIT_PROPERTY.c_str(), 0,
                      rollingTorqueLimit);
 
     if (!elem2IsSurf && elem2PropData != 0)
     {
-        if (elem2PropData->hasData(Adhesion_PROPERTY.c_str()))
+        const bool hasAdhesion =
+            elem2PropData->hasData(Adhesion_PROPERTY.c_str());
+        const bool hasFriction =
+            elem2PropData->hasData(Friction_PROPERTY.c_str());
+        const double existingAdhesion = hasAdhesion
+            ? effectivePropertyValue(elem2PropData, Adhesion_PROPERTY.c_str(), 0)
+            : 0.0;
+        const double existingFriction = hasFriction
+            ? effectivePropertyValue(elem2PropData, Friction_PROPERTY.c_str(), 0)
+            : 0.0;
+
+        if ((hasAdhesion && !std::isfinite(existingAdhesion)) ||
+            (hasFriction && !std::isfinite(existingFriction)))
         {
-            double* adhesionDelta = elem2PropData->getDelta(Adhesion_PROPERTY.c_str());
-            if (adhesionDelta != 0)
+            if (hasAdhesion && !std::isfinite(existingAdhesion))
             {
-                adhesionDelta[0] += cohesionForce;
+                setPropertyValue(elem2PropData, Adhesion_PROPERTY.c_str(), 0, 0.0);
             }
+            if (hasFriction && !std::isfinite(existingFriction))
+            {
+                setPropertyValue(elem2PropData, Friction_PROPERTY.c_str(), 0, 0.0);
+            }
+            return rejectNonFiniteState();
         }
-        if (elem2PropData->hasData(Friction_PROPERTY.c_str()))
+
+        const double nextAdhesion = existingAdhesion + cohesionForce;
+        const double nextFriction = existingFriction + actualTangentialMagnitude;
+        if ((hasAdhesion && !std::isfinite(nextAdhesion)) ||
+            (hasFriction && !std::isfinite(nextFriction)))
         {
-            double* frictionDelta = elem2PropData->getDelta(Friction_PROPERTY.c_str());
-            if (frictionDelta != 0)
-            {
-                frictionDelta[0] += actualTangentialForce.length();
-            }
+            return rejectNonFiniteState();
+        }
+
+        // Commit both diagnostics only after both prospective sums validate.
+        if (hasAdhesion)
+        {
+            setPropertyValue(elem2PropData, Adhesion_PROPERTY.c_str(), 0,
+                             nextAdhesion);
+        }
+        if (hasFriction)
+        {
+            setPropertyValue(elem2PropData, Friction_PROPERTY.c_str(), 0,
+                             nextFriction);
         }
     }
 

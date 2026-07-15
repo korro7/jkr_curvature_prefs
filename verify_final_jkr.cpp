@@ -6,6 +6,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -75,6 +76,16 @@ public:
             : 0.0;
     }
 
+    void poisonDelta(const std::string& name, unsigned int element, double value)
+    {
+        std::map<std::string, std::vector<double> >::iterator it =
+            m_deltas.find(name);
+        if (it != m_deltas.end() && element < it->second.size())
+        {
+            it->second[element] = value;
+        }
+    }
+
     void getApiVersion(NApi::tApiMajorVersion& major,
                        NApi::tApiMinorVersion& minor) override
     {
@@ -122,7 +133,9 @@ struct CaseInput
         : physicalRadius(3.0), contactRadius(3.0), physicalOverlap(1.0e-4),
           contactOverlap(1.0e-4), timestep(1.0e-5), staticFriction(0.5),
           rollingFriction(0.1), tangentialOverlapY(0.0), contactVelocityX(0.0),
-          contactVelocityY(0.0), angularVelocityY(0.0) {}
+          contactVelocityY(0.0), angularVelocityY(0.0),
+          secondPhysicalRadius(3.0), secondMass(1.0e8),
+          secondMoment(1.0e8) {}
 
     double physicalRadius;
     double contactRadius;
@@ -135,15 +148,26 @@ struct CaseInput
     double contactVelocityX;
     double contactVelocityY;
     double angularVelocityY;
+    double secondPhysicalRadius;
+    double secondMass;
+    double secondMoment;
 };
 
 struct CaseResult
 {
+    NApi::ECalculateResult calculateResult;
     bool ok;
     double normal[3];
+    double unsymNormal[3];
     double tangential[3];
+    double unsymTangential[3];
     double torque1[3];
+    double unsymTorque1[3];
     double torque2[3];
+    double unsymTorque2[3];
+    double tangentialOverlap[3];
+    double rollingDisplacement[3];
+    double chargeMoved;
     double tangentialOverlapY;
     double rollingDisplacementY;
 };
@@ -159,15 +183,84 @@ static bool finiteResult(const CaseResult& result)
     for (int i = 0; i < 3; ++i)
     {
         if (!std::isfinite(result.normal[i]) ||
+            !std::isfinite(result.unsymNormal[i]) ||
             !std::isfinite(result.tangential[i]) ||
+            !std::isfinite(result.unsymTangential[i]) ||
             !std::isfinite(result.torque1[i]) ||
-            !std::isfinite(result.torque2[i]))
+            !std::isfinite(result.unsymTorque1[i]) ||
+            !std::isfinite(result.torque2[i]) ||
+            !std::isfinite(result.unsymTorque2[i]) ||
+            !std::isfinite(result.tangentialOverlap[i]) ||
+            !std::isfinite(result.rollingDisplacement[i]))
         {
             return false;
         }
     }
-    return std::isfinite(result.tangentialOverlapY) &&
+    return std::isfinite(result.chargeMoved) &&
+           std::isfinite(result.tangentialOverlapY) &&
            std::isfinite(result.rollingDisplacementY);
+}
+
+static bool finiteZeroFailureResult(const CaseResult& result)
+{
+    if (!finiteResult(result) ||
+        result.tangentialOverlapY != 0.0 ||
+        result.rollingDisplacementY != 0.0)
+    {
+        return false;
+    }
+
+    for (int i = 0; i < 3; ++i)
+    {
+        if (result.normal[i] != 0.0 ||
+            result.unsymNormal[i] != 0.0 ||
+            result.tangential[i] != 0.0 ||
+            result.unsymTangential[i] != 0.0 ||
+            result.torque1[i] != 0.0 ||
+            result.unsymTorque1[i] != 0.0 ||
+            result.torque2[i] != 0.0 ||
+            result.unsymTorque2[i] != 0.0 ||
+            result.tangentialOverlap[i] != 0.0 ||
+            result.rollingDisplacement[i] != 0.0)
+        {
+            return false;
+        }
+    }
+    return result.chargeMoved == 0.0;
+}
+
+static bool clearedContactData(const DummyCustomPropertyData& properties)
+{
+    static const char* scalarNames[] = {
+        "JKR Contact State",
+        "JKR Actual Tangential Force",
+        "JKR Tangential Force Limit",
+        "JKR Repulsive Normal Force",
+        "JKR Adhesive Normal Force",
+        "JKR Net Normal Force",
+        "JKR Contact Patch Radius",
+        "JKR Contact Slip Speed",
+        "JKR Rolling Torque",
+        "JKR Rolling Torque Limit"
+    };
+    for (unsigned int i = 0; i < sizeof(scalarNames) / sizeof(scalarNames[0]); ++i)
+    {
+        const double value = properties.effectiveValue(scalarNames[i]);
+        if (!std::isfinite(value) || value != 0.0)
+        {
+            return false;
+        }
+    }
+    for (unsigned int element = 0; element < 3; ++element)
+    {
+        const double value = properties.effectiveValue(
+            "JKR Rolling Displacement", element);
+        if (!std::isfinite(value) || value != 0.0)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 static bool nearlyEqual(double first, double second, double relativeTolerance)
@@ -247,9 +340,9 @@ static CaseResult runCase(NApiCm::IPluginContactModelV2_3_0* plugin,
         0.0, input.angularVelocityY, 0.0,
         0.0, 0.0, orientation, 0,
         false,
-        2, "blade", 1.0e8, 2500.0, 1.0e8, 0,
-        1.0e8, 1.0e8, 1.0e8, 1.0,
-        1.0e6, 0.25, input.contactRadius, input.physicalRadius,
+        2, "blade", input.secondMass, 2500.0, 1.0e8, 0,
+        input.secondMoment, input.secondMoment, input.secondMoment, 1.0,
+        1.0e6, 0.25, input.contactRadius, input.secondPhysicalRadius,
         input.physicalRadius, 0.0, 0.0,
         input.physicalRadius, 0.0, 0.0,
         0.0, 0.0, 0.0,
@@ -282,22 +375,43 @@ static CaseResult runCase(NApiCm::IPluginContactModelV2_3_0* plugin,
         calculatedChargeMovedToElem1);
 
     CaseResult result;
+    result.calculateResult = calculateResult;
     result.ok = calculateResult == NApi::eSuccess;
     result.normal[0] = calculatedNormalForceX;
     result.normal[1] = calculatedNormalForceY;
     result.normal[2] = calculatedNormalForceZ;
+    result.unsymNormal[0] = calculatedUnsymNormalForceX;
+    result.unsymNormal[1] = calculatedUnsymNormalForceY;
+    result.unsymNormal[2] = calculatedUnsymNormalForceZ;
     result.tangential[0] = calculatedTangentialForceX;
     result.tangential[1] = calculatedTangentialForceY;
     result.tangential[2] = calculatedTangentialForceZ;
+    result.unsymTangential[0] = calculatedUnsymTangentialForceX;
+    result.unsymTangential[1] = calculatedUnsymTangentialForceY;
+    result.unsymTangential[2] = calculatedUnsymTangentialForceZ;
     result.torque1[0] = calculatedElem1AdditionalTorqueX;
     result.torque1[1] = calculatedElem1AdditionalTorqueY;
     result.torque1[2] = calculatedElem1AdditionalTorqueZ;
+    result.unsymTorque1[0] = calculatedElem1UnsymAdditionalTorqueX;
+    result.unsymTorque1[1] = calculatedElem1UnsymAdditionalTorqueY;
+    result.unsymTorque1[2] = calculatedElem1UnsymAdditionalTorqueZ;
     result.torque2[0] = calculatedElem2AdditionalTorqueX;
     result.torque2[1] = calculatedElem2AdditionalTorqueY;
     result.torque2[2] = calculatedElem2AdditionalTorqueZ;
+    result.unsymTorque2[0] = calculatedElem2UnsymAdditionalTorqueX;
+    result.unsymTorque2[1] = calculatedElem2UnsymAdditionalTorqueY;
+    result.unsymTorque2[2] = calculatedElem2UnsymAdditionalTorqueZ;
+    result.tangentialOverlap[0] = tangentialPhysicalOverlapX;
+    result.tangentialOverlap[1] = tangentialPhysicalOverlapY;
+    result.tangentialOverlap[2] = tangentialPhysicalOverlapZ;
+    for (unsigned int element = 0; element < 3; ++element)
+    {
+        result.rollingDisplacement[element] = contactProperties.effectiveValue(
+            "JKR Rolling Displacement", element);
+    }
+    result.chargeMoved = calculatedChargeMovedToElem1;
     result.tangentialOverlapY = tangentialPhysicalOverlapY;
-    result.rollingDisplacementY = contactProperties.effectiveValue(
-        "JKR Rolling Displacement", 1);
+    result.rollingDisplacementY = result.rollingDisplacement[1];
     return result;
 }
 
@@ -432,9 +546,9 @@ int main(int argc, char* argv[])
     broken.contactOverlap = 0.01 + broken.physicalOverlap;
     const CaseResult brokenResult = runCase(plugin, historyContact, historyGeometry, broken);
     historyContact.commit();
-    check(magnitude(brokenResult.normal) == 0.0 &&
+    check(brokenResult.ok && magnitude(brokenResult.normal) == 0.0 &&
           historyContact.value("JKR Contact State") == 0.0,
-          "JKR contact clears cleanly beyond theoretical separation");
+          "theoretical JKR separation remains a successful clean break");
 
     CaseInput sliding = expanded;
     sliding.tangentialOverlapY = 1.0;
@@ -597,6 +711,84 @@ int main(int argc, char* argv[])
     check(invalidResult.ok && finiteResult(invalidResult) &&
           magnitude(invalidResult.normal) == 0.0,
           "invalid radius fails safe without NaN or Inf");
+
+    CaseInput nanContactVelocity = expanded;
+    nanContactVelocity.contactVelocityY =
+        std::numeric_limits<double>::quiet_NaN();
+    DummyCustomPropertyData nanVelocityContact = makeContactProperties();
+    DummyCustomPropertyData nanVelocityGeometry = makeGeometryProperties();
+    const CaseResult nanVelocityResult = runCase(
+        plugin, nanVelocityContact, nanVelocityGeometry, nanContactVelocity);
+    check(nanVelocityResult.calculateResult == NApi::eError &&
+          finiteZeroFailureResult(nanVelocityResult) &&
+          clearedContactData(nanVelocityContact),
+          "NaN contact-point velocity returns eError and atomically clears outputs");
+
+    CaseInput infiniteAngularVelocity = expanded;
+    infiniteAngularVelocity.angularVelocityY =
+        std::numeric_limits<double>::infinity();
+    DummyCustomPropertyData infiniteAngularContact = makeContactProperties();
+    DummyCustomPropertyData infiniteAngularGeometry = makeGeometryProperties();
+    const CaseResult infiniteAngularResult = runCase(
+        plugin, infiniteAngularContact, infiniteAngularGeometry,
+        infiniteAngularVelocity);
+    check(infiniteAngularResult.calculateResult == NApi::eError &&
+          finiteZeroFailureResult(infiniteAngularResult) &&
+          clearedContactData(infiniteAngularContact),
+          "Inf angular velocity returns eError and atomically clears outputs");
+
+    CaseInput nanTangentialHistory = expanded;
+    nanTangentialHistory.tangentialOverlapY =
+        std::numeric_limits<double>::quiet_NaN();
+    DummyCustomPropertyData nanTangentialContact = makeContactProperties();
+    DummyCustomPropertyData nanTangentialGeometry = makeGeometryProperties();
+    const CaseResult nanTangentialResult = runCase(
+        plugin, nanTangentialContact, nanTangentialGeometry,
+        nanTangentialHistory);
+    check(nanTangentialResult.calculateResult == NApi::eError &&
+          finiteZeroFailureResult(nanTangentialResult) &&
+          clearedContactData(nanTangentialContact),
+          "NaN tangential history returns eError and atomically clears outputs");
+
+    DummyCustomPropertyData corruptRollingContact = makeContactProperties();
+    corruptRollingContact.poisonDelta(
+        "JKR Rolling Displacement", 1,
+        std::numeric_limits<double>::quiet_NaN());
+    DummyCustomPropertyData corruptRollingGeometry = makeGeometryProperties();
+    const CaseResult corruptRollingResult = runCase(
+        plugin, corruptRollingContact, corruptRollingGeometry, expanded);
+    check(corruptRollingResult.calculateResult == NApi::eError &&
+          finiteZeroFailureResult(corruptRollingResult) &&
+          clearedContactData(corruptRollingContact),
+          "corrupt rolling delta returns eError and is recoverably reset to zero");
+
+    CaseInput unusedGeometryFields = expanded;
+    unusedGeometryFields.secondPhysicalRadius =
+        std::numeric_limits<double>::quiet_NaN();
+    unusedGeometryFields.secondMass =
+        std::numeric_limits<double>::quiet_NaN();
+    unusedGeometryFields.secondMoment =
+        std::numeric_limits<double>::quiet_NaN();
+    DummyCustomPropertyData unusedGeometryContact = makeContactProperties();
+    DummyCustomPropertyData unusedGeometryProperties = makeGeometryProperties();
+    const CaseResult unusedGeometryResult = runCase(
+        plugin, unusedGeometryContact, unusedGeometryProperties,
+        unusedGeometryFields);
+    check(unusedGeometryResult.ok && finiteResult(unusedGeometryResult) &&
+          magnitude(unusedGeometryResult.normal) > 0.0,
+          "unused geometry-side particle fields do not cause a false eError");
+
+    DummyCustomPropertyData corruptGeometryContact = makeContactProperties();
+    DummyCustomPropertyData corruptGeometryProperties = makeGeometryProperties();
+    corruptGeometryProperties.poisonDelta(
+        "Friction", 0, std::numeric_limits<double>::quiet_NaN());
+    const CaseResult corruptGeometryResult = runCase(
+        plugin, corruptGeometryContact, corruptGeometryProperties, expanded);
+    check(corruptGeometryResult.calculateResult == NApi::eError &&
+          finiteZeroFailureResult(corruptGeometryResult) &&
+          clearedContactData(corruptGeometryContact) &&
+          corruptGeometryProperties.effectiveValue("Friction") == 0.0,
+          "corrupt geometry diagnostic returns eError before atomic accumulation");
 
     log << "criticalSeparation=" << separationLimit << "\n";
     log << "physical3_contact3.01_initialForce=" << magnitude(shellResult.normal) << "\n";
