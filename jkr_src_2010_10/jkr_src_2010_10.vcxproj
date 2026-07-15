@@ -23,32 +23,32 @@
     <Keyword>Win32Proj</Keyword>
     <ProjectGuid>{552af223-fd25-4862-95ba-5945611e4216}</ProjectGuid>
     <RootNamespace>jkrsrc201010</RootNamespace>
-    <WindowsTargetPlatformVersion>10.0.14393.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformVersion Condition="'$(WindowsTargetPlatformVersion)'==''">10.0.14393.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v140</PlatformToolset>
+    <PlatformToolset Condition="'$(PlatformToolset)'==''">v140</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v140</PlatformToolset>
+    <PlatformToolset Condition="'$(PlatformToolset)'==''">v140</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v140</PlatformToolset>
+    <PlatformToolset Condition="'$(PlatformToolset)'==''">v140</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v140</PlatformToolset>
+    <PlatformToolset Condition="'$(PlatformToolset)'==''">v140</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
@@ -70,13 +70,16 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <TargetName>jkr_src_2010_10</TargetName>
+  </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>D:\wzh_pro\EDEM\EDEM\src\Api\ContactModels;D:\wzh_pro\EDEM\EDEM\src\Api\Core;D:\wzh_pro\EDEM\EDEM\src\Misc;D:\wzh_pro\EDEM\EDEM\src\Api\Help;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(EDEM_SDK_DIR)\src\Api\ContactModels;$(EDEM_SDK_DIR)\src\Api\Core;$(EDEM_SDK_DIR)\src\Misc;$(EDEM_SDK_DIR)\src\Api\Help;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -92,7 +95,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>D:\wzh_pro\EDEM\EDEM\src\Api\ContactModels;D:\wzh_pro\EDEM\EDEM\src\Api\Core;D:\wzh_pro\EDEM\EDEM\src\Misc;D:\wzh_pro\EDEM\EDEM\src\Api\Help;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(EDEM_SDK_DIR)\src\Api\ContactModels;$(EDEM_SDK_DIR)\src\Api\Core;$(EDEM_SDK_DIR)\src\Misc;$(EDEM_SDK_DIR)\src\Api\Help;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -108,7 +111,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>D:\wzh_pro\EDEM\EDEM\src\Api\ContactModels;D:\wzh_pro\EDEM\EDEM\src\Api\Core;D:\wzh_pro\EDEM\EDEM\src\Misc;D:\wzh_pro\EDEM\EDEM\src\Api\Help;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(EDEM_SDK_DIR)\src\Api\ContactModels;$(EDEM_SDK_DIR)\src\Api\Core;$(EDEM_SDK_DIR)\src\Misc;$(EDEM_SDK_DIR)\src\Api\Help;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -124,7 +127,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>D:\wzh_pro\EDEM\EDEM\src\Api\ContactModels;D:\wzh_pro\EDEM\EDEM\src\Api\Core;D:\wzh_pro\EDEM\EDEM\src\Misc;D:\wzh_pro\EDEM\EDEM\src\Api\Help;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(EDEM_SDK_DIR)\src\Api\ContactModels;$(EDEM_SDK_DIR)\src\Api\Core;$(EDEM_SDK_DIR)\src\Misc;$(EDEM_SDK_DIR)\src\Api\Help;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -147,6 +150,10 @@
     <ClCompile Include="..\CJKR.cpp" />
     <ClCompile Include="..\JKR.cpp" />
   </ItemGroup>
+  <Target Name="ValidateEdemSdk" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(EDEM_SDK_DIR)' == ''" Text="EDEM_SDK_DIR is not set. Set it to the EDEM installation root that contains the src directory." />
+    <Error Condition="'$(EDEM_SDK_DIR)' != '' and !Exists('$(EDEM_SDK_DIR)\src\Api\ContactModels')" Text="EDEM_SDK_DIR does not contain src\Api\ContactModels: $(EDEM_SDK_DIR)" />
+  </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
