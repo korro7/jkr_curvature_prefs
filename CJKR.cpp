@@ -817,7 +817,9 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
         tangentialSliding = true;
         actualTangentialForce = trialTangentialForce *
             (tangentialForceLimit / trialTangentialMagnitude);
-        tangentialOverlap = -actualTangentialForce / tangentialStiffness;
+        tangentialOverlap =
+            -(actualTangentialForce - dampingTangentialForce) /
+            tangentialStiffness;
         dissipativeTangentialForce = actualTangentialForce;
     }
 
@@ -920,7 +922,8 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
             rollingSlip = true;
             actualRollingTorque = trialRollingTorque *
                 (rollingTorqueLimit / trialRollingMagnitude);
-            rollingDisplacement = -actualRollingTorque /
+            rollingDisplacement =
+                -(actualRollingTorque - dampingRollingTorque) /
                 rollingStiffnessPerLength;
             dissipativeRollingTorque = actualRollingTorque;
         }

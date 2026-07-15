@@ -145,6 +145,7 @@ struct CaseResult
     double torque1[3];
     double torque2[3];
     double tangentialOverlapY;
+    double rollingDisplacementY;
 };
 
 static double magnitude(const double vector[3])
@@ -165,7 +166,8 @@ static bool finiteResult(const CaseResult& result)
             return false;
         }
     }
-    return std::isfinite(result.tangentialOverlapY);
+    return std::isfinite(result.tangentialOverlapY) &&
+           std::isfinite(result.rollingDisplacementY);
 }
 
 static bool nearlyEqual(double first, double second, double relativeTolerance)
@@ -294,6 +296,8 @@ static CaseResult runCase(NApiCm::IPluginContactModelV2_3_0* plugin,
     result.torque2[1] = calculatedElem2AdditionalTorqueY;
     result.torque2[2] = calculatedElem2AdditionalTorqueZ;
     result.tangentialOverlapY = tangentialPhysicalOverlapY;
+    result.rollingDisplacementY = contactProperties.effectiveValue(
+        "JKR Rolling Displacement", 1);
     return result;
 }
 
@@ -447,6 +451,43 @@ int main(int argc, char* argv[])
                       actualTangential, 1.0e-12),
           "geometry Friction exports actual force, not capacity");
 
+    CaseInput tangentialDamping = expanded;
+    tangentialDamping.contactVelocityY = 0.01;
+    DummyCustomPropertyData tangentialDampingContact = makeContactProperties();
+    DummyCustomPropertyData tangentialDampingGeometry = makeGeometryProperties();
+    const CaseResult tangentialDampingResult = runCase(
+        plugin, tangentialDampingContact, tangentialDampingGeometry,
+        tangentialDamping);
+
+    CaseInput dampedSliding = tangentialDamping;
+    dampedSliding.tangentialOverlapY = 1.0;
+    DummyCustomPropertyData dampedSlidingContact = makeContactProperties();
+    DummyCustomPropertyData dampedSlidingGeometry = makeGeometryProperties();
+    const CaseResult dampedSlidingResult = runCase(
+        plugin, dampedSlidingContact, dampedSlidingGeometry, dampedSliding);
+    const int dampedSlidingState = static_cast<int>(
+        dampedSlidingContact.effectiveValue("JKR Contact State"));
+    dampedSlidingContact.commit();
+    dampedSlidingGeometry.commit();
+
+    CaseInput tangentialReplay = expanded;
+    tangentialReplay.tangentialOverlapY =
+        dampedSlidingResult.tangentialOverlapY;
+    const CaseResult tangentialReplayResult = runCase(
+        plugin, dampedSlidingContact, dampedSlidingGeometry,
+        tangentialReplay);
+    const double expectedTangentialReplay =
+        dampedSlidingResult.tangential[1] -
+        tangentialDampingResult.tangential[1];
+    check((dampedSlidingState & 2) != 0 &&
+          std::fabs(tangentialDampingResult.tangential[1]) > 0.0 &&
+          std::fabs(tangentialDampingResult.tangential[1]) <
+              std::fabs(dampedSlidingResult.tangential[1]),
+          "tangential history regression uses nonzero sub-limit damping");
+    check(nearlyEqual(tangentialReplayResult.tangential[1],
+                      expectedTangentialReplay, 1.0e-11),
+          "tangential slip history subtracts damping before multi-step replay");
+
     CaseInput rolling = expanded;
     rolling.timestep = 1.0e-3;
     rolling.angularVelocityY = 1.0;
@@ -462,6 +503,45 @@ int main(int argc, char* argv[])
     check(rollingResult.torque1[1] < 0.0 &&
           nearlyEqual(rollingResult.torque1[1], -rollingResult.torque2[1], 1.0e-12),
           "rolling torque opposes motion and reaction torque is balanced");
+
+    CaseInput rollingDamping = expanded;
+    rollingDamping.timestep = 0.0;
+    rollingDamping.angularVelocityY = 1.0;
+    DummyCustomPropertyData rollingDampingContact = makeContactProperties();
+    DummyCustomPropertyData rollingDampingGeometry = makeGeometryProperties();
+    const CaseResult rollingDampingResult = runCase(
+        plugin, rollingDampingContact, rollingDampingGeometry,
+        rollingDamping);
+
+    CaseInput dampedRollingSlip = expanded;
+    dampedRollingSlip.timestep = 0.1;
+    dampedRollingSlip.angularVelocityY = 1.0;
+    DummyCustomPropertyData dampedRollingContact = makeContactProperties();
+    DummyCustomPropertyData dampedRollingGeometry = makeGeometryProperties();
+    const CaseResult dampedRollingResult = runCase(
+        plugin, dampedRollingContact, dampedRollingGeometry,
+        dampedRollingSlip);
+    const int dampedRollingState = static_cast<int>(
+        dampedRollingContact.effectiveValue("JKR Contact State"));
+    dampedRollingContact.commit();
+    dampedRollingGeometry.commit();
+
+    CaseInput rollingReplay = expanded;
+    rollingReplay.timestep = 0.0;
+    rollingReplay.angularVelocityY = 0.0;
+    const CaseResult rollingReplayResult = runCase(
+        plugin, dampedRollingContact, dampedRollingGeometry,
+        rollingReplay);
+    const double expectedRollingReplay =
+        dampedRollingResult.torque1[1] - rollingDampingResult.torque1[1];
+    check((dampedRollingState & 4) != 0 &&
+          std::fabs(rollingDampingResult.torque1[1]) > 0.0 &&
+          std::fabs(rollingDampingResult.torque1[1]) <
+              std::fabs(dampedRollingResult.torque1[1]),
+          "rolling history regression enters slip with nonzero sub-limit damping");
+    check(nearlyEqual(rollingReplayResult.torque1[1],
+                      expectedRollingReplay, 1.0e-11),
+          "rolling slip history subtracts damping before multi-step replay");
 
     CaseInput invalid = expanded;
     invalid.physicalRadius = 0.0;
@@ -479,6 +559,14 @@ int main(int argc, char* argv[])
     log << "actualTangentialForce=" << actualTangential
         << " limit=" << tangentialLimit << "\n";
     log << "rollingTorque=" << rollingTorque << " limit=" << rollingLimit << "\n";
+    log << "tangentialDamping=" << tangentialDampingResult.tangential[1]
+        << " dampedSlip=" << dampedSlidingResult.tangential[1]
+        << " replay=" << tangentialReplayResult.tangential[1]
+        << " expectedReplay=" << expectedTangentialReplay << "\n";
+    log << "rollingDamping=" << rollingDampingResult.torque1[1]
+        << " dampedSlip=" << dampedRollingResult.torque1[1]
+        << " replay=" << rollingReplayResult.torque1[1]
+        << " expectedReplay=" << expectedRollingReplay << "\n";
     log << "failures=" << failures << "\n";
 
     releaseInstance(base);
