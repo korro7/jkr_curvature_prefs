@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "toolingCommit": "8b177921303f412a8127419f24a6b390426c68c8",
+  "runId": "edem-smoke-20260715T142021984Z-24968-7f84c8c5",
+  "status": "PASS",
+  "startedUtc": "2026-07-15T14:20:22.0750011Z",
+  "finishedUtc": "2026-07-15T14:20:25.6694764Z",
+  "command": {
+    "console": true,
+    "rewind": true,
+    "stepsTotal": 300,
+    "processors": 1,
+    "engine": 0,
+    "timeoutMs": 60000
+  },
+  "artifacts": {
+    "manifestSha256": "CB0EEB0A2FF23A899BFCF37D67DDA9BDB7E125390B6A37DAF82DF4ABEF116DC0",
+    "solverLogSha256": "B7111203068D386A4AFD5D8FA06012922552A2036780DAD7B5C90587A0905B2F",
+    "validationJsonSha256": "17239AF0DE99C38BF2FFA398C7FBE37891BDF5295EDECA6B4D28FA98EEE8C161"
+  },
+  "edem": {
+    "executableSha256": "600102EC7202D2856E04D09B077F878F85608AA09D12D18896F1B25FB7EB3623",
+    "fileVersion": "10.0.0.0"
+  },
+  "dll": {
+    "releaseSha256": "4C107B7CEFC84268E03324763579EFEFAD11F1CB7A814FBF2D1810D86770D402",
+    "sidecarSha256": "4C107B7CEFC84268E03324763579EFEFAD11F1CB7A814FBF2D1810D86770D402",
+    "deployedDuringSmokeSha256": "4C107B7CEFC84268E03324763579EFEFAD11F1CB7A814FBF2D1810D86770D402"
+  },
+  "execution": {
+    "solverExitCode": 0,
+    "validationExitCode": 0,
+    "seedInputsUnchanged": true,
+    "logChecks": {
+      "simulationWallTime": true,
+      "contactForce": true,
+      "timestepConfig": true,
+      "forbiddenPatternAbsent": true
+    }
+  },
+  "restoration": {
+    "originalDllSha256": "C158FE5AB5A695BC7B971E4A253F4F64D962013D84BA45B06FF360BF3FCAD892",
+    "restoredDllSha256": "C158FE5AB5A695BC7B971E4A253F4F64D962013D84BA45B06FF360BF3FCAD892",
+    "originalPreferencesSha256": "FB7118A607F1C403E7D1DB96D30B66A2A830187BBCC59FFFC8D3A9AC28B9F339",
+    "restoredPreferencesSha256": "FB7118A607F1C403E7D1DB96D30B66A2A830187BBCC59FFFC8D3A9AC28B9F339",
+    "originalLegacyDllSha256": "51BA3691019C52F0C7B38397A129E51A5C85F3E698B3948C01AC9BB6474AE475",
+    "restoredLegacyDllSha256": "51BA3691019C52F0C7B38397A129E51A5C85F3E698B3948C01AC9BB6474AE475"
+  },
+  "physics": {
+    "numTimesteps": 5,
+    "surfaceGeometryContacts": 1,
+    "requiredPropertyCount": 11,
+    "minimumContactState": 1.0,
+    "minimumPatchRadius": 0.00029504860428333465,
+    "netNormalForceSum": 0.002773724178674729,
+    "normalForceMagnitudeSum": 0.0027737454985041227,
+    "actualTangentialForceSum": 0.0007734192495398547,
+    "tangentialForceMagnitudeSum": 0.0007952558130574446,
+    "tangentialForceLimitSum": 0.007610390060470959,
+    "maximumTangentialSnapshotDifferenceToLimitRatio": 0.0028693093710151552,
+    "rollingTorqueSum": 0.0000032623557530546067,
+    "rollingTorqueLimitSum": 0.000004566234036282576,
+    "geometryAdhesionSum": 0.012447034622437795,
+    "geometryFrictionSum": 0.0007734192495398547
+  }
+}
