@@ -504,6 +504,51 @@ int main(int argc, char* argv[])
           nearlyEqual(rollingResult.torque1[1], -rollingResult.torque2[1], 1.0e-12),
           "rolling torque opposes motion and reaction torque is balanced");
 
+    // The normal force used by this model is
+    // F(a) = 4 E* a^3 / (3 R*) - 4 sqrt(pi gamma E* a^3).
+    // Its analytical pull-off magnitude is therefore 3 pi gamma R*.  Use a
+    // sufficiently large positive overlap so the adhesive branch controls the
+    // rolling limit before comparing it with that independently derived scale.
+    CaseInput pullOffScale = expanded;
+    pullOffScale.physicalOverlap = 1.0e-3;
+    pullOffScale.contactOverlap = 0.01 + pullOffScale.physicalOverlap;
+    pullOffScale.timestep = 0.0;
+    DummyCustomPropertyData pullOffScaleContact = makeContactProperties();
+    DummyCustomPropertyData pullOffScaleGeometry = makeGeometryProperties();
+    const CaseResult pullOffScaleResult = runCase(
+        plugin, pullOffScaleContact, pullOffScaleGeometry, pullOffScale);
+    // Match the PI value exported by the legacy EDEM Helpers.h used by the
+    // production normal law, so this checks the force scale rather than a
+    // sub-nanonewton SDK-constant rounding difference.
+    const double pi = 3.141592654;
+    const double surfaceEnergy = 0.09;
+    const double equivalentRadius = pullOffScale.physicalRadius;
+    const double youngs = 2.0 * 1.25 * 1.0e6;
+    const double equivalentYoungs = 1.0 /
+        (2.0 * (1.0 - 0.25 * 0.25) / youngs);
+    const double zeroOverlapPatch = std::cbrt(
+        4.0 * pi * surfaceEnergy * equivalentRadius * equivalentRadius /
+        equivalentYoungs);
+    const double contactPatch = pullOffScaleContact.effectiveValue(
+        "JKR Contact Patch Radius");
+    const double normalLawPullOff =
+        3.0 * pi * surfaceEnergy * equivalentRadius;
+    const double expectedAdhesiveRollingLimit =
+        4.0 * normalLawPullOff *
+        std::pow(contactPatch / zeroOverlapPatch, 1.5) *
+        pullOffScale.rollingFriction * equivalentRadius;
+    const double coulombRollingLimit =
+        pullOffScale.rollingFriction * equivalentRadius *
+        pullOffScaleContact.effectiveValue("JKR Repulsive Normal Force");
+    const double measuredPullOffRollingLimit =
+        pullOffScaleContact.effectiveValue("JKR Rolling Torque Limit");
+    check(pullOffScaleResult.ok && expectedAdhesiveRollingLimit > 0.0 &&
+          expectedAdhesiveRollingLimit < coulombRollingLimit,
+          "pull-off scale fixture selects the adhesive rolling-limit branch");
+    check(nearlyEqual(measuredPullOffRollingLimit,
+                      expectedAdhesiveRollingLimit, 1.0e-11),
+          "rolling limit uses the 3*pi*gamma*R pull-off of the normal law");
+
     CaseInput rollingDamping = expanded;
     rollingDamping.timestep = 0.0;
     rollingDamping.angularVelocityY = 1.0;
@@ -559,6 +604,13 @@ int main(int argc, char* argv[])
     log << "actualTangentialForce=" << actualTangential
         << " limit=" << tangentialLimit << "\n";
     log << "rollingTorque=" << rollingTorque << " limit=" << rollingLimit << "\n";
+    log << "pullOffScaleRollingLimit=" << measuredPullOffRollingLimit
+        << " expected=" << expectedAdhesiveRollingLimit
+        << " legacyHalfScale=" << 0.5 * expectedAdhesiveRollingLimit
+        << " ratio=" << measuredPullOffRollingLimit /
+            expectedAdhesiveRollingLimit
+        << " difference=" << measuredPullOffRollingLimit -
+            expectedAdhesiveRollingLimit << "\n";
     log << "tangentialDamping=" << tangentialDampingResult.tangential[1]
         << " dampedSlip=" << dampedSlidingResult.tangential[1]
         << " replay=" << tangentialReplayResult.tangential[1]

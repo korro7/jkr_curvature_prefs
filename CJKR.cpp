@@ -861,11 +861,15 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
             const double zeroOverlapPatch = std::cbrt(
                 4.0 * PI * nSurfaceEnergy * nEquivRadius * nEquivRadius /
                 nEquivYoungsMod);
-            const double pullOffForce =
-                1.5 * PI * nSurfaceEnergy * nEquivRadius;
-            if (isPositiveFinite(zeroOverlapPatch) && isPositiveFinite(pullOffForce))
+            // The normal law above has a minimum force of
+            // -3*pi*gamma*R*, so keep the rolling scale consistent with that
+            // analytical pull-off magnitude.
+            const double normalLawPullOffForce =
+                3.0 * PI * nSurfaceEnergy * nEquivRadius;
+            if (isPositiveFinite(zeroOverlapPatch) &&
+                isPositiveFinite(normalLawPullOffForce))
             {
-                rollingStiffnessPerLength = 4.0 * pullOffForce *
+                rollingStiffnessPerLength = 4.0 * normalLawPullOffForce *
                     std::pow(contactPatchRadius / zeroOverlapPatch, 1.5);
                 const double adhesiveRollingLimit = rollingStiffnessPerLength *
                     positiveRollingFriction * rollingRadius;
