@@ -1,9 +1,11 @@
 #include "CGeometryCurvatureList.h"
 
+#include <algorithm>
 #include <cmath>
 
 CGeometryCurvatureList::SDefinition::SDefinition()
-    : mode(eAutomatic), meanCurvature(0.0)
+    : mode(eAutomatic), meanCurvature(0.0),
+      firstPrincipalCurvature(0.0), secondPrincipalCurvature(0.0)
 {
 }
 
@@ -53,6 +55,10 @@ bool CGeometryCurvatureList::addExplicit(
 
     SDefinition definition;
     definition.mode = eExplicit;
+    definition.firstPrincipalCurvature = std::max(
+        firstPrincipalCurvature, secondPrincipalCurvature);
+    definition.secondPrincipalCurvature = std::min(
+        firstPrincipalCurvature, secondPrincipalCurvature);
     definition.meanCurvature = 0.5 *
         (firstPrincipalCurvature + secondPrincipalCurvature);
     if (!std::isfinite(definition.meanCurvature))

@@ -30,6 +30,9 @@ namespace NJkrCurvature
         STriangleCurvature();
 
         double meanCurvature;
+        double firstPrincipalCurvature;
+        double secondPrincipalCurvature;
+        double confidence;
         CVector3 normal;
         bool valid;
     };
@@ -48,6 +51,7 @@ namespace NJkrCurvature
 
         std::vector<STriangleCurvature> triangles;
         double areaWeightedMeanCurvature;
+        double areaWeightedConfidence;
         bool valid;
     };
 

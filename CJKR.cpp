@@ -358,6 +358,9 @@ const string CHertzMindlin::ROLLING_TORQUE_PROPERTY = "JKR Rolling Torque";
 const string CHertzMindlin::ROLLING_TORQUE_LIMIT_PROPERTY = "JKR Rolling Torque Limit";
 const string CHertzMindlin::EFFECTIVE_RADIUS_PROPERTY = "JKR Effective Radius";
 const string CHertzMindlin::GEOMETRY_CURVATURE_PROPERTY = "JKR Geometry Mean Curvature";
+const string CHertzMindlin::FIRST_PRINCIPAL_CURVATURE_PROPERTY = "JKR Max Principal Curvature";
+const string CHertzMindlin::SECOND_PRINCIPAL_CURVATURE_PROPERTY = "JKR Min Principal Curvature";
+const string CHertzMindlin::CURVATURE_CONFIDENCE_PROPERTY = "JKR Curvature Confidence";
 const string CHertzMindlin::CURVATURE_STATUS_PROPERTY = "JKR Curvature Status";
 const string CHertzMindlin::THEORETICAL_PULL_OFF_PROPERTY = "JKR Theoretical Pull-off Force";
 
@@ -713,7 +716,7 @@ unsigned int CHertzMindlin::getNumberOfRequiredProperties(
     }
     else if (category == eContact)
     {
-        return 15;
+        return 18;
     }
     else
     {
@@ -813,10 +816,23 @@ bool CHertzMindlin::getDetailsForProperty(
                 unitType = eNone;
                 break;
             case 13:
-                propertyName = &CURVATURE_STATUS_PROPERTY;
+                propertyName = &FIRST_PRINCIPAL_CURVATURE_PROPERTY;
+                // EDEM API V2.3 has no inverse-length custom property unit.
                 unitType = eNone;
                 break;
             case 14:
+                propertyName = &SECOND_PRINCIPAL_CURVATURE_PROPERTY;
+                unitType = eNone;
+                break;
+            case 15:
+                propertyName = &CURVATURE_CONFIDENCE_PROPERTY;
+                unitType = eNone;
+                break;
+            case 16:
+                propertyName = &CURVATURE_STATUS_PROPERTY;
+                unitType = eNone;
+                break;
+            case 17:
                 propertyName = &THEORETICAL_PULL_OFF_PROPERTY;
                 unitType = eForce;
                 break;
@@ -1148,6 +1164,9 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
         setPropertyValue(contactPropData, ROLLING_TORQUE_LIMIT_PROPERTY.c_str(), 0, 0.0);
         setPropertyValue(contactPropData, EFFECTIVE_RADIUS_PROPERTY.c_str(), 0, 0.0);
         setPropertyValue(contactPropData, GEOMETRY_CURVATURE_PROPERTY.c_str(), 0, 0.0);
+        setPropertyValue(contactPropData, FIRST_PRINCIPAL_CURVATURE_PROPERTY.c_str(), 0, 0.0);
+        setPropertyValue(contactPropData, SECOND_PRINCIPAL_CURVATURE_PROPERTY.c_str(), 0, 0.0);
+        setPropertyValue(contactPropData, CURVATURE_CONFIDENCE_PROPERTY.c_str(), 0, 0.0);
         setPropertyValue(contactPropData, CURVATURE_STATUS_PROPERTY.c_str(), 0, 0.0);
         setPropertyValue(contactPropData, THEORETICAL_PULL_OFF_PROPERTY.c_str(), 0, 0.0);
     };
@@ -1254,6 +1273,9 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
 
     // elem2IsSurf is true for a second particle surface and false for geometry.
     double geometryMeanCurvature = 0.0;
+    double firstPrincipalCurvature = 0.0;
+    double secondPrincipalCurvature = 0.0;
+    double curvatureConfidence = 0.0;
     double curvatureStatus = CURVATURE_STATUS_PARTICLE_PARTICLE;
     double nEquivRadius = 0.0;
     if (elem2IsSurf)
@@ -1270,6 +1292,11 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
                              CGeometryCurvatureList::eExplicit)
         {
             geometryMeanCurvature = definition.meanCurvature;
+            firstPrincipalCurvature =
+                definition.firstPrincipalCurvature;
+            secondPrincipalCurvature =
+                definition.secondPrincipalCurvature;
+            curvatureConfidence = 1.0;
             const double scaledCurvature =
                 geometryMeanCurvature * elem1PhysicalRadius;
             curvatureStatus = std::fabs(scaledCurvature) <= 1.0e-12
@@ -1346,6 +1373,17 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
                         globalTriangleNormal) >= 0.0 ? 1.0 : -1.0;
                     geometryMeanCurvature =
                         contactSide * triangleCurvature.meanCurvature;
+                    const double contactPrincipalCurvature0 = contactSide *
+                        triangleCurvature.firstPrincipalCurvature;
+                    const double contactPrincipalCurvature1 = contactSide *
+                        triangleCurvature.secondPrincipalCurvature;
+                    firstPrincipalCurvature = std::max(
+                        contactPrincipalCurvature0,
+                        contactPrincipalCurvature1);
+                    secondPrincipalCurvature = std::min(
+                        contactPrincipalCurvature0,
+                        contactPrincipalCurvature1);
+                    curvatureConfidence = triangleCurvature.confidence;
                     const double scaledCurvature =
                         geometryMeanCurvature * elem1PhysicalRadius;
                     curvatureStatus = std::fabs(scaledCurvature) <= 1.0e-12
@@ -1853,6 +1891,12 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
                      nEquivRadius);
     setPropertyValue(contactPropData, GEOMETRY_CURVATURE_PROPERTY.c_str(), 0,
                      geometryMeanCurvature);
+    setPropertyValue(contactPropData, FIRST_PRINCIPAL_CURVATURE_PROPERTY.c_str(), 0,
+                     firstPrincipalCurvature);
+    setPropertyValue(contactPropData, SECOND_PRINCIPAL_CURVATURE_PROPERTY.c_str(), 0,
+                     secondPrincipalCurvature);
+    setPropertyValue(contactPropData, CURVATURE_CONFIDENCE_PROPERTY.c_str(), 0,
+                     curvatureConfidence);
     setPropertyValue(contactPropData, CURVATURE_STATUS_PROPERTY.c_str(), 0,
                      curvatureStatus);
     setPropertyValue(contactPropData, THEORETICAL_PULL_OFF_PROPERTY.c_str(), 0,

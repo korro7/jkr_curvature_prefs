@@ -45,6 +45,9 @@ class CHertzMindlin : public NApiCm::IPluginContactModelV2_3_0
         static const string ROLLING_TORQUE_LIMIT_PROPERTY;
         static const string EFFECTIVE_RADIUS_PROPERTY;
         static const string GEOMETRY_CURVATURE_PROPERTY;
+        static const string FIRST_PRINCIPAL_CURVATURE_PROPERTY;
+        static const string SECOND_PRINCIPAL_CURVATURE_PROPERTY;
+        static const string CURVATURE_CONFIDENCE_PROPERTY;
         static const string CURVATURE_STATUS_PROPERTY;
         static const string THEORETICAL_PULL_OFF_PROPERTY;
 

@@ -21,6 +21,8 @@ public:
 
         EMode mode;
         double meanCurvature;
+        double firstPrincipalCurvature;
+        double secondPrincipalCurvature;
         NJkrCurvature::SCurvatureBuildOptions automaticOptions;
     };
 
