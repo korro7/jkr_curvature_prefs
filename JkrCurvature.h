@@ -34,6 +34,14 @@ namespace NJkrCurvature
         bool valid;
     };
 
+    struct SCurvatureBuildOptions
+    {
+        SCurvatureBuildOptions();
+
+        bool separateFeatureEdges;
+        double featureAngleDegrees;
+    };
+
     struct SGeometryCurvatureCache
     {
         SGeometryCurvatureCache();
@@ -46,6 +54,12 @@ namespace NJkrCurvature
     bool buildGeometryCurvatureCache(
         const std::vector<CVector3>& vertices,
         const std::vector<STriangle>& triangles,
+        SGeometryCurvatureCache& cache);
+
+    bool buildGeometryCurvatureCache(
+        const std::vector<CVector3>& vertices,
+        const std::vector<STriangle>& triangles,
+        const SCurvatureBuildOptions& options,
         SGeometryCurvatureCache& cache);
 
     bool calculateParticleGeometryEquivalentRadius(
