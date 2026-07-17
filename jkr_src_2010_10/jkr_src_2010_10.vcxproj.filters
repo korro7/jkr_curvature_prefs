@@ -18,6 +18,9 @@
     <ClInclude Include="..\CCohesionList.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="..\CGeometryCurvatureList.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="..\CJKR.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -33,15 +36,24 @@
     <ClInclude Include="..\quarticroot.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="..\JkrCurvature.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\CCohesionList.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="..\CGeometryCurvatureList.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="..\CJKR.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="..\JKR.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="..\JkrCurvature.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
   </ItemGroup>

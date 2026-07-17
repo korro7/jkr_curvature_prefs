@@ -1,2 +1,15 @@
 particle:particle 0.08
 particle:blade 0.09
+particle:convex_10mm 0.09
+particle:plane 0.09
+particle:concave_10mm 0.09
+particle:auto_sphere 0.09
+
+# Geometry curvature radii use metres. Positive is convex, negative is
+# concave, and flat/inf means zero principal curvature. Unconfigured
+# geometries also use automatic mesh curvature when the EDEM mesh is
+# available during starting().
+geometry_curvature blade auto
+geometry_curvature convex_10mm 0.010 0.010
+geometry_curvature plane flat
+geometry_curvature concave_10mm -0.010 -0.010

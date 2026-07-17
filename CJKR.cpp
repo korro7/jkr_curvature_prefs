@@ -4,11 +4,14 @@
 
 #include "ICustomPropertyManagerApi_1_0.h"
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <string>
 #include <sstream>
+#include <vector>
 
 
 
@@ -23,6 +26,16 @@ namespace
     const double VECTOR_EPS_SQUARED = 1.0e-30;
     const double TYPE_C_ROLLING_STIFFNESS_FACTOR = 2.0;
     const int JKR_ROOT_ITERATIONS = 100;
+    const double CURVATURE_STATUS_PARTICLE_PARTICLE = 0.0;
+    const double CURVATURE_STATUS_DEFAULT_FLAT = 1.0;
+    const double CURVATURE_STATUS_EXPLICIT_FLAT = 2.0;
+    const double CURVATURE_STATUS_EXPLICIT_CONVEX = 3.0;
+    const double CURVATURE_STATUS_EXPLICIT_CONCAVE = 4.0;
+    const double CURVATURE_STATUS_AUTOMATIC_FLAT = 5.0;
+    const double CURVATURE_STATUS_AUTOMATIC_CONVEX = 6.0;
+    const double CURVATURE_STATUS_AUTOMATIC_CONCAVE = 7.0;
+    const double CURVATURE_STATUS_AUTOMATIC_UNAVAILABLE = 8.0;
+    const double CURVATURE_STATUS_INVALID = 9.0;
 
     double clampNonNegative(double value)
     {
@@ -203,6 +216,81 @@ namespace
             1.0e-10 * std::max(equivalentRadius, std::fabs(physicalOverlap)));
         return isPositiveFinite(patchRadius) && residual <= residualTolerance;
     }
+
+    bool parsePrincipalCurvature(const string& token, double& curvature)
+    {
+        curvature = 0.0;
+        if (token == "inf" || token == "+inf" || token == "-inf" ||
+            token == "flat")
+        {
+            return true;
+        }
+
+        errno = 0;
+        char* end = 0;
+        const double radius = std::strtod(token.c_str(), &end);
+        if (end == token.c_str() || end == 0 || *end != '\0' ||
+            errno == ERANGE || !std::isfinite(radius) || radius == 0.0)
+        {
+            return false;
+        }
+
+        curvature = 1.0 / radius;
+        return std::isfinite(curvature);
+    }
+
+    bool buildGeometryCurvatureCache(
+        NApiCore::IGeometryManagerApi_1_4* geometryManager,
+        const char* geometryName,
+        NJkrCurvature::SGeometryCurvatureCache& cache)
+    {
+        if (geometryManager == 0 || geometryName == 0 ||
+            geometryName[0] == '\0')
+        {
+            return false;
+        }
+
+        const double* meshBuffer = 0;
+        if (!geometryManager->getGeometryMesh(
+                geometryName, NApi::EPluginTransformSpace::LOCAL, meshBuffer) ||
+            meshBuffer == 0)
+        {
+            return false;
+        }
+        const unsigned int meshBufferSize =
+            geometryManager->getSizeMeshBuffer(geometryName);
+        const unsigned int* triangleBuffer =
+            geometryManager->getAllTriangleNodes(geometryName);
+        const unsigned int triangleBufferSize =
+            geometryManager->getSizeTriangleNodeBuffer(geometryName);
+        if (meshBufferSize == 0 || meshBufferSize % 3 != 0 ||
+            triangleBuffer == 0 || triangleBufferSize == 0 ||
+            triangleBufferSize % 3 != 0)
+        {
+            return false;
+        }
+
+        std::vector<NJkrCurvature::CVector3> vertices;
+        vertices.reserve(meshBufferSize / 3);
+        for (unsigned int index = 0; index < meshBufferSize; index += 3)
+        {
+            vertices.push_back(NJkrCurvature::CVector3(
+                meshBuffer[index], meshBuffer[index + 1],
+                meshBuffer[index + 2]));
+        }
+
+        std::vector<NJkrCurvature::STriangle> triangles;
+        triangles.reserve(triangleBufferSize / 3);
+        for (unsigned int index = 0; index < triangleBufferSize; index += 3)
+        {
+            triangles.push_back(NJkrCurvature::STriangle(
+                triangleBuffer[index], triangleBuffer[index + 1],
+                triangleBuffer[index + 2]));
+        }
+
+        return NJkrCurvature::buildGeometryCurvatureCache(
+            vertices, triangles, cache);
+    }
 }
 
 const string CHertzMindlin::PREFS_FILE = "jkr_prefs.txt";
@@ -219,10 +307,20 @@ const string CHertzMindlin::CONTACT_PATCH_RADIUS_PROPERTY = "JKR Contact Patch R
 const string CHertzMindlin::CONTACT_SLIP_SPEED_PROPERTY = "JKR Contact Slip Speed";
 const string CHertzMindlin::ROLLING_TORQUE_PROPERTY = "JKR Rolling Torque";
 const string CHertzMindlin::ROLLING_TORQUE_LIMIT_PROPERTY = "JKR Rolling Torque Limit";
+const string CHertzMindlin::EFFECTIVE_RADIUS_PROPERTY = "JKR Effective Radius";
+const string CHertzMindlin::GEOMETRY_CURVATURE_PROPERTY = "JKR Geometry Mean Curvature";
+const string CHertzMindlin::CURVATURE_STATUS_PROPERTY = "JKR Curvature Status";
+const string CHertzMindlin::THEORETICAL_PULL_OFF_PROPERTY = "JKR Theoretical Pull-off Force";
 
 CHertzMindlin::CHertzMindlin() :
     m_cohesiveItems(),
-    m_geomMgr(0)
+    m_geometryCurvatures(),
+    m_geometryCurvatureCaches(),
+    m_geometryTriangleOffsets(),
+    m_geomMgr(0),
+    m_geometryPropertyManager(0),
+    m_adhesionPropertyIndex(NApi::NO_ID),
+    m_frictionPropertyIndex(NApi::NO_ID)
 
 {
     ;
@@ -249,6 +347,7 @@ bool CHertzMindlin::setup(NApiCore::IApiManager_1_0& apiManager,
                        const char                 prefFile[],
                        char                       customMsg[NApi::ERROR_MSG_MAX_LENGTH])
 {
+    (void)apiManager;
     customMsg[0] = '\0';
 
     if (prefFile == 0 || prefFile[0] == '\0')
@@ -269,6 +368,7 @@ bool CHertzMindlin::setup(NApiCore::IApiManager_1_0& apiManager,
     }
 
     m_cohesiveItems.clear();
+    m_geometryCurvatures.clear();
     string line;
     unsigned int lineNumber = 0;
     while (std::getline(prefsFile, line))
@@ -288,9 +388,72 @@ bool CHertzMindlin::setup(NApiCore::IApiManager_1_0& apiManager,
             continue;
         }
 
+        if (pairName == "geometry_curvature")
+        {
+            string geometryName;
+            string firstRadiusToken;
+            string secondRadiusToken;
+            string trailingToken;
+            if (!(parser >> geometryName >> firstRadiusToken))
+            {
+                ostringstream error;
+                error << "Invalid geometry curvature at line " << lineNumber
+                      << ". Expected geometry_curvature geometryName auto, "
+                         "flat, or signedRadius1 signedRadius2.";
+                const string message = error.str();
+                std::strncpy(customMsg, message.c_str(),
+                             NApi::ERROR_MSG_MAX_LENGTH - 1);
+                customMsg[NApi::ERROR_MSG_MAX_LENGTH - 1] = '\0';
+                return false;
+            }
+
+            bool added = false;
+            if (firstRadiusToken == "auto")
+            {
+                added = !(parser >> trailingToken) &&
+                        m_geometryCurvatures.addAutomatic(geometryName);
+            }
+            else if (firstRadiusToken == "flat")
+            {
+                added = !(parser >> trailingToken) &&
+                        m_geometryCurvatures.addExplicit(
+                            geometryName, 0.0, 0.0);
+            }
+            else if (parser >> secondRadiusToken)
+            {
+                double firstCurvature = 0.0;
+                double secondCurvature = 0.0;
+                added = !(parser >> trailingToken) &&
+                        parsePrincipalCurvature(firstRadiusToken,
+                                                firstCurvature) &&
+                        parsePrincipalCurvature(secondRadiusToken,
+                                                secondCurvature) &&
+                        m_geometryCurvatures.addExplicit(
+                            geometryName, firstCurvature,
+                            secondCurvature);
+            }
+
+            if (!added)
+            {
+                ostringstream error;
+                error << "Invalid or duplicate geometry curvature at line "
+                      << lineNumber << ". Expected geometry_curvature "
+                         "geometryName auto, flat, or non-zero signed radii.";
+                const string message = error.str();
+                std::strncpy(customMsg, message.c_str(),
+                             NApi::ERROR_MSG_MAX_LENGTH - 1);
+                customMsg[NApi::ERROR_MSG_MAX_LENGTH - 1] = '\0';
+                return false;
+            }
+            continue;
+        }
+
+        string trailingToken;
         const string::size_type separator = pairName.find(':');
         if (!(parser >> surfaceEnergy) || separator == string::npos ||
             separator == 0 || separator + 1 >= pairName.size() ||
+            pairName.find(':', separator + 1) != string::npos ||
+            (parser >> trailingToken) ||
             !std::isfinite(surfaceEnergy) || surfaceEnergy < 0.0)
         {
             ostringstream error;
@@ -326,7 +489,7 @@ unsigned int CHertzMindlin::getNumberOfRequiredProperties(
     }
     else if (category == eContact)
     {
-        return 11;
+        return 15;
     }
     else
     {
@@ -416,6 +579,23 @@ bool CHertzMindlin::getDetailsForProperty(
                 propertyName = &ROLLING_TORQUE_LIMIT_PROPERTY;
                 unitType = eTorque;
                 break;
+            case 11:
+                propertyName = &EFFECTIVE_RADIUS_PROPERTY;
+                unitType = eLength;
+                break;
+            case 12:
+                propertyName = &GEOMETRY_CURVATURE_PROPERTY;
+                // EDEM API V2.3 has no inverse-length custom property unit.
+                unitType = eNone;
+                break;
+            case 13:
+                propertyName = &CURVATURE_STATUS_PROPERTY;
+                unitType = eNone;
+                break;
+            case 14:
+                propertyName = &THEORETICAL_PULL_OFF_PROPERTY;
+                unitType = eForce;
+                break;
             default:
                 return false;
         }
@@ -437,34 +617,134 @@ bool CHertzMindlin::getDetailsForProperty(
 
 bool CHertzMindlin::starting(NApiCore::IApiManager_1_0& apiManager, int numThreads)
 {
-    m_geomMgr = static_cast<NApiCore::IGeometryManagerApi_1_0*>(apiManager.getApi(eGeometryManager, 1, 0));
+    (void)numThreads;
+    m_geometryCurvatureCaches.clear();
+    m_geometryTriangleOffsets.clear();
+    m_adhesionPropertyIndex = NApi::NO_ID;
+    m_frictionPropertyIndex = NApi::NO_ID;
 
-    if (0 == m_geomMgr)
+    m_geomMgr = static_cast<NApiCore::IGeometryManagerApi_1_4*>(
+        apiManager.getApi(eGeometryManager, 1, 4));
+    m_geometryPropertyManager =
+        static_cast<NApiCore::ICustomPropertyManagerApi_1_0*>(
+            apiManager.getApi(eGeometryCustomPropertyManager, 1, 0));
+
+    if (0 == m_geomMgr || 0 == m_geometryPropertyManager)
     {
+        if (m_geometryPropertyManager != 0)
+        {
+            apiManager.release(m_geometryPropertyManager);
+            m_geometryPropertyManager = 0;
+        }
+        if (m_geomMgr != 0)
+        {
+            apiManager.release(m_geomMgr);
+            m_geomMgr = 0;
+        }
         return false;
     }
+
+    m_adhesionPropertyIndex = m_geometryPropertyManager->getPropertyIndex(
+        Adhesion_PROPERTY.c_str());
+    m_frictionPropertyIndex = m_geometryPropertyManager->getPropertyIndex(
+        Friction_PROPERTY.c_str());
+
+    const int nameBufferSize = m_geomMgr->getAllGeometryNamesSize();
+    if (nameBufferSize > 0)
+    {
+        std::vector<char> names(static_cast<std::size_t>(nameBufferSize), '\0');
+        const int geometryCount = m_geomMgr->getAllGeometryNames(&names[0]);
+        std::size_t namePosition = 0;
+        std::size_t firstTriangleId = 0;
+        for (int geometryIndex = 0;
+             geometryIndex < geometryCount && namePosition < names.size();
+             ++geometryIndex)
+        {
+            const char* geometryName = &names[namePosition];
+            const std::size_t remaining = names.size() - namePosition;
+            const std::size_t nameLength = std::strlen(geometryName);
+            if (nameLength == 0 || nameLength >= remaining)
+            {
+                break;
+            }
+
+            // EDEM supplies elem2Id as a deck-global triangle ID. Geometry
+            // Manager exposes one local triangle-node buffer per geometry, in
+            // the same geometry order, so retain the cumulative first ID for
+            // the contact-time global-to-local conversion.
+            m_geometryTriangleOffsets.insert(std::make_pair(
+                string(geometryName), firstTriangleId));
+            NJkrCurvature::SGeometryCurvatureCache cache;
+            std::size_t triangleCount = 0;
+            if (buildGeometryCurvatureCache(m_geomMgr, geometryName, cache))
+            {
+                triangleCount = cache.triangles.size();
+                m_geometryCurvatureCaches.insert(std::make_pair(
+                    string(geometryName), cache));
+            }
+            else
+            {
+                // Geometry Manager transfers buffers on demand. Request the
+                // current geometry's nodes before reading its size; otherwise
+                // the size can still describe the previously transferred
+                // geometry.
+                const unsigned int* triangleNodes =
+                    m_geomMgr->getAllTriangleNodes(geometryName);
+                const unsigned int triangleNodeCount =
+                    m_geomMgr->getSizeTriangleNodeBuffer(geometryName);
+                if (triangleNodes != 0 && triangleNodeCount % 3 == 0)
+                {
+                    triangleCount = triangleNodeCount / 3;
+                }
+            }
+            firstTriangleId += triangleCount;
+            namePosition += nameLength + 1;
+        }
+    }
+    m_geomMgr->resetTransferredData();
 
     return true;
 }
 
 void CHertzMindlin::stopping(NApiCore::IApiManager_1_0& apiManager)
 {
-    ;
+    m_geometryCurvatureCaches.clear();
+    m_geometryTriangleOffsets.clear();
+    m_adhesionPropertyIndex = NApi::NO_ID;
+    m_frictionPropertyIndex = NApi::NO_ID;
+    if (m_geometryPropertyManager != 0)
+    {
+        apiManager.release(m_geometryPropertyManager);
+        m_geometryPropertyManager = 0;
+    }
+    if (m_geomMgr != 0)
+    {
+        apiManager.release(m_geomMgr);
+        m_geomMgr = 0;
+    }
 }
 
 void CHertzMindlin::configForTimeStep(NApiCore::ICustomPropertyDataApi_1_0* simPropData,
     NApiCore::ICustomPropertyDataApi_1_0* particlePropData)
 
 {
-    /**************************************************************************************/
-    /*              Reset the Geometry custom property PRESSURE_PROPERTY                  */
-    /*                of the geometry equipment called "Bucket"                           */
-    /**************************************************************************************/
+    (void)simPropData;
+    (void)particlePropData;
 
+    // Property indices are deck-local, so they are resolved by name in
+    // starting() and applied to every configured geometry here.
     if (m_geomMgr != 0)
     {
-        m_geomMgr->resetCustomProperty("blade", Adhesion_PROPERTY.c_str(), 0.0);
-        m_geomMgr->resetCustomProperty("blade", Friction_PROPERTY.c_str(), 0.0);
+        if (m_adhesionPropertyIndex != NApi::NO_ID)
+        {
+            m_geomMgr->resetCustomPropertyForAllGeometries(
+                m_adhesionPropertyIndex, 0.0);
+        }
+        if (m_frictionPropertyIndex != NApi::NO_ID)
+        {
+            m_geomMgr->resetCustomPropertyForAllGeometries(
+                m_frictionPropertyIndex, 0.0);
+        }
     }
 
 }
@@ -632,6 +912,10 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
         setPropertyValue(contactPropData, CONTACT_SLIP_SPEED_PROPERTY.c_str(), 0, 0.0);
         setPropertyValue(contactPropData, ROLLING_TORQUE_PROPERTY.c_str(), 0, 0.0);
         setPropertyValue(contactPropData, ROLLING_TORQUE_LIMIT_PROPERTY.c_str(), 0, 0.0);
+        setPropertyValue(contactPropData, EFFECTIVE_RADIUS_PROPERTY.c_str(), 0, 0.0);
+        setPropertyValue(contactPropData, GEOMETRY_CURVATURE_PROPERTY.c_str(), 0, 0.0);
+        setPropertyValue(contactPropData, CURVATURE_STATUS_PROPERTY.c_str(), 0, 0.0);
+        setPropertyValue(contactPropData, THEORETICAL_PULL_OFF_PROPERTY.c_str(), 0, 0.0);
     };
 
     const auto rejectNonFiniteState = [&]() -> NApi::ECalculateResult
@@ -735,9 +1019,127 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
     }
 
     // elem2IsSurf is true for a second particle surface and false for geometry.
-    const double nEquivRadius = elem2IsSurf
-        ? safeEquivalentRadius(elem1PhysicalRadius, elem2PhysicalRadius)
-        : elem1PhysicalRadius;
+    double geometryMeanCurvature = 0.0;
+    double curvatureStatus = CURVATURE_STATUS_PARTICLE_PARTICLE;
+    double nEquivRadius = 0.0;
+    if (elem2IsSurf)
+    {
+        nEquivRadius = safeEquivalentRadius(
+            elem1PhysicalRadius, elem2PhysicalRadius);
+    }
+    else
+    {
+        CGeometryCurvatureList::SDefinition definition;
+        const bool hasDefinition = elem2Type != 0 &&
+            m_geometryCurvatures.getDefinition(elem2Type, definition);
+        if (hasDefinition && definition.mode ==
+                             CGeometryCurvatureList::eExplicit)
+        {
+            geometryMeanCurvature = definition.meanCurvature;
+            const double scaledCurvature =
+                geometryMeanCurvature * elem1PhysicalRadius;
+            curvatureStatus = std::fabs(scaledCurvature) <= 1.0e-12
+                ? CURVATURE_STATUS_EXPLICIT_FLAT
+                : (scaledCurvature > 0.0
+                    ? CURVATURE_STATUS_EXPLICIT_CONVEX
+                    : CURVATURE_STATUS_EXPLICIT_CONCAVE);
+        }
+        else
+        {
+            curvatureStatus = CURVATURE_STATUS_AUTOMATIC_UNAVAILABLE;
+            const std::map<string,
+                NJkrCurvature::SGeometryCurvatureCache>::const_iterator
+                geometryCache = elem2Type != 0
+                    ? m_geometryCurvatureCaches.find(elem2Type)
+                    : m_geometryCurvatureCaches.end();
+            const std::map<string, std::size_t>::const_iterator
+                geometryOffset = elem2Type != 0
+                    ? m_geometryTriangleOffsets.find(elem2Type)
+                    : m_geometryTriangleOffsets.end();
+            std::size_t localTriangleId = 0;
+            if (geometryCache != m_geometryCurvatureCaches.end() &&
+                geometryOffset != m_geometryTriangleOffsets.end() &&
+                elem2Id >= 0 &&
+                static_cast<std::size_t>(elem2Id) >= geometryOffset->second &&
+                (localTriangleId = static_cast<std::size_t>(elem2Id) -
+                    geometryOffset->second) <
+                    geometryCache->second.triangles.size())
+            {
+                // EDEM 2024 V2.3 supplies a deck-global geometry element ID;
+                // use the geometry's cumulative offset to address its local
+                // triangle-node buffer copied from Geometry Manager 1.4.
+                const NJkrCurvature::STriangleCurvature& triangleCurvature =
+                    geometryCache->second.triangles[
+                        localTriangleId];
+                if (triangleCurvature.valid && elem2Orientation != 0)
+                {
+                    bool finiteOrientation = true;
+                    for (unsigned int component = 0; component < 9;
+                         ++component)
+                    {
+                        if (!std::isfinite(elem2Orientation[component]))
+                        {
+                            finiteOrientation = false;
+                            break;
+                        }
+                    }
+                    if (!finiteOrientation)
+                    {
+                        return rejectNonFiniteState();
+                    }
+
+                    CSimple3DVector globalTriangleNormal(
+                        elem2Orientation[0] * triangleCurvature.normal.x +
+                        elem2Orientation[1] * triangleCurvature.normal.y +
+                        elem2Orientation[2] * triangleCurvature.normal.z,
+                        elem2Orientation[3] * triangleCurvature.normal.x +
+                        elem2Orientation[4] * triangleCurvature.normal.y +
+                        elem2Orientation[5] * triangleCurvature.normal.z,
+                        elem2Orientation[6] * triangleCurvature.normal.x +
+                        elem2Orientation[7] * triangleCurvature.normal.y +
+                        elem2Orientation[8] * triangleCurvature.normal.z);
+                    if (!isFiniteVector(globalTriangleNormal) ||
+                        globalTriangleNormal.lengthSquared() <=
+                            VECTOR_EPS_SQUARED)
+                    {
+                        return rejectNonFiniteState();
+                    }
+                    globalTriangleNormal.normalise();
+
+                    const CSimple3DVector geometryToParticleNormal =
+                        -unitCPVect;
+                    const double contactSide = geometryToParticleNormal.dot(
+                        globalTriangleNormal) >= 0.0 ? 1.0 : -1.0;
+                    geometryMeanCurvature =
+                        contactSide * triangleCurvature.meanCurvature;
+                    const double scaledCurvature =
+                        geometryMeanCurvature * elem1PhysicalRadius;
+                    curvatureStatus = std::fabs(scaledCurvature) <= 1.0e-12
+                        ? CURVATURE_STATUS_AUTOMATIC_FLAT
+                        : (scaledCurvature > 0.0
+                            ? CURVATURE_STATUS_AUTOMATIC_CONVEX
+                            : CURVATURE_STATUS_AUTOMATIC_CONCAVE);
+                }
+            }
+            if (curvatureStatus == CURVATURE_STATUS_AUTOMATIC_UNAVAILABLE &&
+                !hasDefinition)
+            {
+                curvatureStatus = CURVATURE_STATUS_DEFAULT_FLAT;
+            }
+        }
+
+        if (!NJkrCurvature::calculateParticleGeometryEquivalentRadius(
+                elem1PhysicalRadius, geometryMeanCurvature,
+                nEquivRadius))
+        {
+            resetCalculatedOutputs();
+            resetContactHistory();
+            setPropertyValue(contactPropData,
+                CURVATURE_STATUS_PROPERTY.c_str(), 0,
+                CURVATURE_STATUS_INVALID);
+            return eError;
+        }
+    }
     double nEquivMass = elem1Mass;
     if (elem2IsSurf && isPositiveFinite(elem1Mass) && isPositiveFinite(elem2Mass) &&
         isPositiveFinite(elem1Mass + elem2Mass))
@@ -789,6 +1191,13 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
     if (nSurfaceEnergy < 0.0)
     {
         nSurfaceEnergy = 0.0;
+    }
+    const double theoreticalPullOffForce = nSurfaceEnergy > 0.0
+        ? 3.0 * PI * nSurfaceEnergy * nEquivRadius
+        : 0.0;
+    if (!std::isfinite(theoreticalPullOffForce))
+    {
+        return rejectNonFiniteState();
     }
 
     const double storedState = effectivePropertyValue(
@@ -1206,6 +1615,14 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
                      actualRollingMagnitude);
     setPropertyValue(contactPropData, ROLLING_TORQUE_LIMIT_PROPERTY.c_str(), 0,
                      rollingTorqueLimit);
+    setPropertyValue(contactPropData, EFFECTIVE_RADIUS_PROPERTY.c_str(), 0,
+                     nEquivRadius);
+    setPropertyValue(contactPropData, GEOMETRY_CURVATURE_PROPERTY.c_str(), 0,
+                     geometryMeanCurvature);
+    setPropertyValue(contactPropData, CURVATURE_STATUS_PROPERTY.c_str(), 0,
+                     curvatureStatus);
+    setPropertyValue(contactPropData, THEORETICAL_PULL_OFF_PROPERTY.c_str(), 0,
+                     theoreticalPullOffForce);
 
     if (!elem2IsSurf && elem2PropData != 0)
     {

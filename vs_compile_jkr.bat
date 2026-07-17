@@ -61,11 +61,19 @@ if not "%BUILD_EXIT%"=="0" goto :build_failed
 call :compile CCohesionList
 set "BUILD_EXIT=%ERRORLEVEL%"
 if not "%BUILD_EXIT%"=="0" goto :build_failed
+call :compile CGeometryCurvatureList
+set "BUILD_EXIT=%ERRORLEVEL%"
+if not "%BUILD_EXIT%"=="0" goto :build_failed
+call :compile JkrCurvature
+set "BUILD_EXIT=%ERRORLEVEL%"
+if not "%BUILD_EXIT%"=="0" goto :build_failed
 
 call link /nologo /DLL ^
     "%OUTPUT_DIR%\CJKR.obj" ^
     "%OUTPUT_DIR%\JKR.obj" ^
     "%OUTPUT_DIR%\CCohesionList.obj" ^
+    "%OUTPUT_DIR%\CGeometryCurvatureList.obj" ^
+    "%OUTPUT_DIR%\JkrCurvature.obj" ^
     /OUT:"%OUTPUT_DIR%\%JKR_DLL_NAME%" ^
     /IMPLIB:"%OUTPUT_DIR%\%JKR_IMPORT_LIB%"
 

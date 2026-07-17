@@ -24,4 +24,27 @@ jkr_src_2010_10/x64/
 edem_stdout.txt
 edem_stderr.txt
 verify_jkr_setup.out.txt
+
+# Local Visual Studio state
+*.vcxproj.user
+
+# Validation code and generated evidence (kept locally, not published)
+test_*.py
+verify_*.cpp
+verify_*_result.txt
+validate_*.py
+create_auto_curvature_deck.py
+run_all_verification.ps1
+run_auto_curvature_verification.ps1
+run_edem_smoke.ps1
+run_verifier_with_timeout.py
+edem_smoke_evidence.json
+edem_real_contact_verification/
+auto_curvature_case/
+*.h5
+*.log
+
+# Internal analysis/design reports
+*报告.md
+实施方案.md
 基于物理半径解耦与历史相关摩擦滚动模型的EDEM-JKR接触插件研究_论文初稿.docx

@@ -12,7 +12,8 @@ SDIR = /opt/DEMSolutions/EDEM_2.3/src
 PDIR = ../plugins
 
 BNAME = JKR
-SRCF = C$(BNAME).cpp $(BNAME).cpp CCohesionList.cpp
+SRCF = C$(BNAME).cpp $(BNAME).cpp CCohesionList.cpp \
+       CGeometryCurvatureList.cpp JkrCurvature.cpp
 OBJ  = $(SRCF:.cpp=.o)
 DEP  = $(OBJ:.o=.d)
 DLL  = $(BNAME)_$(PLATF).so

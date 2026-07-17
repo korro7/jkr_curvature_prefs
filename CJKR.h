@@ -6,18 +6,20 @@
 
 #include "IPluginContactModelV2_3_0.h"
 #include "CCohesionList.h"
+#include "CGeometryCurvatureList.h"
+#include "JkrCurvature.h"
 #include <string>
 #include <map>
-#include "IGeometryManagerApi_1_0.h"
+#include "IGeometryManagerApi_1_4.h"
+#include "ICustomPropertyManagerApi_1_0.h"
 using namespace std;
 
 /**
- * This class provides an implementation of IPluginContactModelV2_1_0
- * That adds performs hertz mindlin contact force calculation
+ * Complete Hertz-Mindlin with JKR contact model for Contact Model API V2.3.
+ * Geometry contacts support explicit or mesh-derived signed curvature.
  *
- * NOTE: This version of the hertz-midnlin code is provided only
- * as an example of how to create a contact model plugin and is not
- * updated on a regular basis.
+ * Contact and geometry custom properties expose contact history, force
+ * decomposition and curvature diagnostics.
  */
 class CHertzMindlin : public NApiCm::IPluginContactModelV2_3_0
 {
@@ -41,6 +43,10 @@ class CHertzMindlin : public NApiCm::IPluginContactModelV2_3_0
         static const string CONTACT_SLIP_SPEED_PROPERTY;
         static const string ROLLING_TORQUE_PROPERTY;
         static const string ROLLING_TORQUE_LIMIT_PROPERTY;
+        static const string EFFECTIVE_RADIUS_PROPERTY;
+        static const string GEOMETRY_CURVATURE_PROPERTY;
+        static const string CURVATURE_STATUS_PROPERTY;
+        static const string THEORETICAL_PULL_OFF_PROPERTY;
 
 
          /**
@@ -215,9 +221,16 @@ class CHertzMindlin : public NApiCm::IPluginContactModelV2_3_0
 
 private:
     CCohesionList m_cohesiveItems;
+    CGeometryCurvatureList m_geometryCurvatures;
+    std::map<std::string, NJkrCurvature::SGeometryCurvatureCache>
+        m_geometryCurvatureCaches;
+    std::map<std::string, std::size_t> m_geometryTriangleOffsets;
 
 private:
-    NApiCore::IGeometryManagerApi_1_0* m_geomMgr;
+    NApiCore::IGeometryManagerApi_1_4* m_geomMgr;
+    NApiCore::ICustomPropertyManagerApi_1_0* m_geometryPropertyManager;
+    unsigned int m_adhesionPropertyIndex;
+    unsigned int m_frictionPropertyIndex;
 
 };
 
