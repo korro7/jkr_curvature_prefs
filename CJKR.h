@@ -222,6 +222,7 @@ class CHertzMindlin : public NApiCm::IPluginContactModelV2_3_0
 private:
     CCohesionList m_cohesiveItems;
     CGeometryCurvatureList m_geometryCurvatures;
+    NJkrCurvature::SCurvatureBuildOptions m_defaultCurvatureOptions;
     std::map<std::string, NJkrCurvature::SGeometryCurvatureCache>
         m_geometryCurvatureCaches;
     std::map<std::string, std::size_t> m_geometryTriangleOffsets;

@@ -37,6 +37,38 @@ namespace
     const double CURVATURE_STATUS_AUTOMATIC_UNAVAILABLE = 8.0;
     const double CURVATURE_STATUS_INVALID = 9.0;
 
+    struct SCurvatureProfileDeclaration
+    {
+        SCurvatureProfileDeclaration()
+            : hasFeatureEdges(false), separateFeatureEdges(true),
+              hasFeatureAngle(false), featureAngleDegrees(80.0),
+              lineNumber(0)
+        {
+        }
+
+        bool hasFeatureEdges;
+        bool separateFeatureEdges;
+        bool hasFeatureAngle;
+        double featureAngleDegrees;
+        unsigned int lineNumber;
+    };
+
+    struct SPendingGeometryCurvature
+    {
+        SPendingGeometryCurvature()
+            : automatic(false), firstPrincipalCurvature(0.0),
+              secondPrincipalCurvature(0.0), lineNumber(0)
+        {
+        }
+
+        string geometryName;
+        bool automatic;
+        string profileName;
+        double firstPrincipalCurvature;
+        double secondPrincipalCurvature;
+        unsigned int lineNumber;
+    };
+
     double clampNonNegative(double value)
     {
         return value > 0.0 ? value : 0.0;
@@ -239,9 +271,26 @@ namespace
         return std::isfinite(curvature);
     }
 
+    bool parseFeatureAngle(const string& token, double& angleDegrees)
+    {
+        angleDegrees = 0.0;
+        errno = 0;
+        char* end = 0;
+        const double value = std::strtod(token.c_str(), &end);
+        if (end == token.c_str() || end == 0 || *end != '\0' ||
+            errno == ERANGE || !std::isfinite(value) ||
+            value <= 0.0 || value > 180.0)
+        {
+            return false;
+        }
+        angleDegrees = value;
+        return true;
+    }
+
     bool buildGeometryCurvatureCache(
         NApiCore::IGeometryManagerApi_1_4* geometryManager,
         const char* geometryName,
+        const NJkrCurvature::SCurvatureBuildOptions& options,
         NJkrCurvature::SGeometryCurvatureCache& cache)
     {
         if (geometryManager == 0 || geometryName == 0 ||
@@ -289,7 +338,7 @@ namespace
         }
 
         return NJkrCurvature::buildGeometryCurvatureCache(
-            vertices, triangles, cache);
+            vertices, triangles, options, cache);
     }
 }
 
@@ -315,6 +364,7 @@ const string CHertzMindlin::THEORETICAL_PULL_OFF_PROPERTY = "JKR Theoretical Pul
 CHertzMindlin::CHertzMindlin() :
     m_cohesiveItems(),
     m_geometryCurvatures(),
+    m_defaultCurvatureOptions(),
     m_geometryCurvatureCaches(),
     m_geometryTriangleOffsets(),
     m_geomMgr(0),
@@ -369,6 +419,9 @@ bool CHertzMindlin::setup(NApiCore::IApiManager_1_0& apiManager,
 
     m_cohesiveItems.clear();
     m_geometryCurvatures.clear();
+    m_defaultCurvatureOptions = NJkrCurvature::SCurvatureBuildOptions();
+    map<string, SCurvatureProfileDeclaration> profileDeclarations;
+    vector<SPendingGeometryCurvature> pendingGeometryCurvatures;
     string line;
     unsigned int lineNumber = 0;
     while (std::getline(prefsFile, line))
@@ -385,6 +438,75 @@ bool CHertzMindlin::setup(NApiCore::IApiManager_1_0& apiManager,
         double surfaceEnergy = 0.0;
         if (!(parser >> pairName))
         {
+            continue;
+        }
+
+        if (pairName == "curvature_profile")
+        {
+            string profileName;
+            SCurvatureProfileDeclaration declaration;
+            declaration.lineNumber = lineNumber;
+            bool validProfile = static_cast<bool>(parser >> profileName) &&
+                                !profileName.empty();
+            bool hasSetting = false;
+            string settingName;
+            while (validProfile && parser >> settingName)
+            {
+                hasSetting = true;
+                string settingValue;
+                if (!(parser >> settingValue))
+                {
+                    validProfile = false;
+                    break;
+                }
+
+                if (settingName == "feature_edges" &&
+                    !declaration.hasFeatureEdges)
+                {
+                    declaration.hasFeatureEdges = true;
+                    if (settingValue == "on")
+                    {
+                        declaration.separateFeatureEdges = true;
+                    }
+                    else if (settingValue == "off")
+                    {
+                        declaration.separateFeatureEdges = false;
+                    }
+                    else
+                    {
+                        validProfile = false;
+                    }
+                }
+                else if (settingName == "feature_angle_deg" &&
+                         !declaration.hasFeatureAngle)
+                {
+                    declaration.hasFeatureAngle = true;
+                    validProfile = parseFeatureAngle(
+                        settingValue, declaration.featureAngleDegrees);
+                }
+                else
+                {
+                    validProfile = false;
+                }
+            }
+
+            if (!validProfile || !hasSetting ||
+                profileDeclarations.find(profileName) !=
+                    profileDeclarations.end())
+            {
+                ostringstream error;
+                error << "Invalid or duplicate curvature profile at line "
+                      << lineNumber << ". Expected curvature_profile name "
+                         "feature_edges on|off and/or feature_angle_deg "
+                         "valueInRange(0,180].";
+                const string message = error.str();
+                std::strncpy(customMsg, message.c_str(),
+                             NApi::ERROR_MSG_MAX_LENGTH - 1);
+                customMsg[NApi::ERROR_MSG_MAX_LENGTH - 1] = '\0';
+                return false;
+            }
+            profileDeclarations.insert(std::make_pair(
+                profileName, declaration));
             continue;
         }
 
@@ -407,44 +529,60 @@ bool CHertzMindlin::setup(NApiCore::IApiManager_1_0& apiManager,
                 return false;
             }
 
-            bool added = false;
+            bool validDefinition = true;
+            SPendingGeometryCurvature pending;
+            pending.geometryName = geometryName;
+            pending.lineNumber = lineNumber;
             if (firstRadiusToken == "auto")
             {
-                added = !(parser >> trailingToken) &&
-                        m_geometryCurvatures.addAutomatic(geometryName);
+                pending.automatic = true;
+                pending.profileName = "default";
+                string profileKeyword;
+                if (parser >> profileKeyword)
+                {
+                    validDefinition = profileKeyword == "profile" &&
+                        static_cast<bool>(parser >> pending.profileName) &&
+                        !(parser >> trailingToken);
+                }
             }
             else if (firstRadiusToken == "flat")
             {
-                added = !(parser >> trailingToken) &&
-                        m_geometryCurvatures.addExplicit(
-                            geometryName, 0.0, 0.0);
+                pending.automatic = false;
+                pending.firstPrincipalCurvature = 0.0;
+                pending.secondPrincipalCurvature = 0.0;
+                validDefinition = !(parser >> trailingToken);
             }
             else if (parser >> secondRadiusToken)
             {
-                double firstCurvature = 0.0;
-                double secondCurvature = 0.0;
-                added = !(parser >> trailingToken) &&
-                        parsePrincipalCurvature(firstRadiusToken,
-                                                firstCurvature) &&
-                        parsePrincipalCurvature(secondRadiusToken,
-                                                secondCurvature) &&
-                        m_geometryCurvatures.addExplicit(
-                            geometryName, firstCurvature,
-                            secondCurvature);
+                pending.automatic = false;
+                validDefinition = !(parser >> trailingToken) &&
+                    parsePrincipalCurvature(
+                        firstRadiusToken,
+                        pending.firstPrincipalCurvature) &&
+                    parsePrincipalCurvature(
+                        secondRadiusToken,
+                        pending.secondPrincipalCurvature);
+            }
+            else
+            {
+                validDefinition = false;
             }
 
-            if (!added)
+            if (!validDefinition || pending.geometryName.empty() ||
+                (pending.automatic && pending.profileName.empty()))
             {
                 ostringstream error;
-                error << "Invalid or duplicate geometry curvature at line "
+                error << "Invalid geometry curvature at line "
                       << lineNumber << ". Expected geometry_curvature "
-                         "geometryName auto, flat, or non-zero signed radii.";
+                         "geometryName auto [profile profileName], flat, "
+                         "or non-zero signed radii.";
                 const string message = error.str();
                 std::strncpy(customMsg, message.c_str(),
                              NApi::ERROR_MSG_MAX_LENGTH - 1);
                 customMsg[NApi::ERROR_MSG_MAX_LENGTH - 1] = '\0';
                 return false;
             }
+            pendingGeometryCurvatures.push_back(pending);
             continue;
         }
 
@@ -469,6 +607,92 @@ bool CHertzMindlin::setup(NApiCore::IApiManager_1_0& apiManager,
         m_cohesiveItems.addCohesion(pairName.substr(0, separator),
                                     pairName.substr(separator + 1),
                                     surfaceEnergy);
+    }
+
+    map<string, NJkrCurvature::SCurvatureBuildOptions> resolvedProfiles;
+    const map<string, SCurvatureProfileDeclaration>::const_iterator
+        defaultDeclaration = profileDeclarations.find("default");
+    if (defaultDeclaration != profileDeclarations.end())
+    {
+        if (defaultDeclaration->second.hasFeatureEdges)
+        {
+            m_defaultCurvatureOptions.separateFeatureEdges =
+                defaultDeclaration->second.separateFeatureEdges;
+        }
+        if (defaultDeclaration->second.hasFeatureAngle)
+        {
+            m_defaultCurvatureOptions.featureAngleDegrees =
+                defaultDeclaration->second.featureAngleDegrees;
+        }
+    }
+    resolvedProfiles.insert(std::make_pair(
+        string("default"), m_defaultCurvatureOptions));
+
+    for (map<string, SCurvatureProfileDeclaration>::const_iterator profile =
+             profileDeclarations.begin();
+         profile != profileDeclarations.end(); ++profile)
+    {
+        if (profile->first == "default")
+        {
+            continue;
+        }
+        NJkrCurvature::SCurvatureBuildOptions options =
+            m_defaultCurvatureOptions;
+        if (profile->second.hasFeatureEdges)
+        {
+            options.separateFeatureEdges =
+                profile->second.separateFeatureEdges;
+        }
+        if (profile->second.hasFeatureAngle)
+        {
+            options.featureAngleDegrees =
+                profile->second.featureAngleDegrees;
+        }
+        resolvedProfiles.insert(std::make_pair(profile->first, options));
+    }
+
+    for (vector<SPendingGeometryCurvature>::const_iterator pending =
+             pendingGeometryCurvatures.begin();
+         pending != pendingGeometryCurvatures.end(); ++pending)
+    {
+        bool added = false;
+        if (pending->automatic)
+        {
+            const map<string,
+                NJkrCurvature::SCurvatureBuildOptions>::const_iterator profile =
+                resolvedProfiles.find(pending->profileName);
+            if (profile == resolvedProfiles.end())
+            {
+                ostringstream error;
+                error << "Unknown curvature profile '" << pending->profileName
+                      << "' at line " << pending->lineNumber << ".";
+                const string message = error.str();
+                std::strncpy(customMsg, message.c_str(),
+                             NApi::ERROR_MSG_MAX_LENGTH - 1);
+                customMsg[NApi::ERROR_MSG_MAX_LENGTH - 1] = '\0';
+                return false;
+            }
+            added = m_geometryCurvatures.addAutomatic(
+                pending->geometryName, profile->second);
+        }
+        else
+        {
+            added = m_geometryCurvatures.addExplicit(
+                pending->geometryName,
+                pending->firstPrincipalCurvature,
+                pending->secondPrincipalCurvature);
+        }
+        if (!added)
+        {
+            ostringstream error;
+            error << "Duplicate or invalid geometry curvature at line "
+                  << pending->lineNumber << ".";
+            const string message = error.str();
+            std::strncpy(customMsg, message.c_str(),
+                         NApi::ERROR_MSG_MAX_LENGTH - 1);
+            customMsg[NApi::ERROR_MSG_MAX_LENGTH - 1] = '\0';
+            return false;
+        }
     }
 
     return true;
@@ -676,7 +900,17 @@ bool CHertzMindlin::starting(NApiCore::IApiManager_1_0& apiManager, int numThrea
                 string(geometryName), firstTriangleId));
             NJkrCurvature::SGeometryCurvatureCache cache;
             std::size_t triangleCount = 0;
-            if (buildGeometryCurvatureCache(m_geomMgr, geometryName, cache))
+            CGeometryCurvatureList::SDefinition definition;
+            NJkrCurvature::SCurvatureBuildOptions curvatureOptions =
+                m_defaultCurvatureOptions;
+            if (m_geometryCurvatures.getDefinition(
+                    geometryName, definition) &&
+                definition.mode == CGeometryCurvatureList::eAutomatic)
+            {
+                curvatureOptions = definition.automaticOptions;
+            }
+            if (buildGeometryCurvatureCache(
+                    m_geomMgr, geometryName, curvatureOptions, cache))
             {
                 triangleCount = cache.triangles.size();
                 m_geometryCurvatureCaches.insert(std::make_pair(
