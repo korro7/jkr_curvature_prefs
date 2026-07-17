@@ -1,3 +1,5 @@
+# JKR surface energy: materialA:materialB gamma
+# gamma unit: J/m^2; finite and non-negative.
 particle:particle 0.08
 particle:blade 0.09
 particle:convex_10mm 0.09
@@ -5,11 +7,18 @@ particle:plane 0.09
 particle:concave_10mm 0.09
 particle:auto_sphere 0.09
 
-# Geometry curvature radii use metres. Positive is convex, negative is
-# concave, and flat/inf means zero principal curvature. Unconfigured
-# geometries also use automatic mesh curvature when the EDEM mesh is
-# available during starting().
+# Automatic-curvature profiles.
+# feature_angle_deg unit: degree; valid range (0, 180]; default: 80.
+# feature_edges: on|off; default: on.
+# Named profiles inherit settings from the resolved default profile.
+curvature_profile default feature_edges on feature_angle_deg 80
+curvature_profile coarse_smooth feature_edges on feature_angle_deg 110
+
+# Geometry curvature modes. Explicit principal radii use metres.
+# Positive radius: convex; negative radius: concave; flat/inf: zero curvature.
+# Unlisted geometries use automatic mesh curvature with the default profile.
 geometry_curvature blade auto
+geometry_curvature auto_sphere auto profile coarse_smooth
 geometry_curvature convex_10mm 0.010 0.010
 geometry_curvature plane flat
 geometry_curvature concave_10mm -0.010 -0.010
