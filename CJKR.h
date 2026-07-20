@@ -10,9 +10,31 @@
 #include "JkrCurvature.h"
 #include <string>
 #include <map>
+#include <mutex>
+#include <vector>
 #include "IGeometryManagerApi_1_4.h"
 #include "ICustomPropertyManagerApi_1_0.h"
 using namespace std;
+
+struct SJKRTriangleLookup
+{
+    SJKRTriangleLookup();
+
+    NJkrCurvature::CVector3 localVertices[3];
+    NJkrCurvature::CVector3 localCentroid;
+    NJkrCurvature::CVector3 initialGlobalCentroid;
+    NJkrCurvature::CVector3 localNormal;
+    double area;
+    bool hasInitialGlobalCentroid;
+};
+
+struct SJKRGeometryTriangleLookup
+{
+    SJKRGeometryTriangleLookup();
+
+    std::vector<SJKRTriangleLookup> triangles;
+    double lengthScale;
+};
 
 /**
  * Complete Hertz-Mindlin with JKR contact model for Contact Model API V2.3.
@@ -228,7 +250,27 @@ private:
     NJkrCurvature::SCurvatureBuildOptions m_defaultCurvatureOptions;
     std::map<std::string, NJkrCurvature::SGeometryCurvatureCache>
         m_geometryCurvatureCaches;
-    std::map<std::string, std::size_t> m_geometryTriangleOffsets;
+    std::map<std::string, SJKRGeometryTriangleLookup>
+        m_geometryTriangleLookups;
+    std::map<std::string, std::map<int, std::size_t> >
+        m_geometryTriangleIdMappings;
+    std::mutex m_geometryTriangleMappingMutex;
+
+    bool resolveGeometryTriangle(
+        const char* geometryName,
+        int globalTriangleId,
+        double triangleArea,
+        double trianglePositionX,
+        double trianglePositionY,
+        double trianglePositionZ,
+        double contactPointX,
+        double contactPointY,
+        double contactPointZ,
+        double geometryNormalX,
+        double geometryNormalY,
+        double geometryNormalZ,
+        const double orientation[9],
+        std::size_t& localTriangleId);
 
 private:
     NApiCore::IGeometryManagerApi_1_4* m_geomMgr;

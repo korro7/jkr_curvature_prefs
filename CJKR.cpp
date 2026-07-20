@@ -287,12 +287,155 @@ namespace
         return true;
     }
 
+    NJkrCurvature::CVector3 lookupAdd(
+        const NJkrCurvature::CVector3& first,
+        const NJkrCurvature::CVector3& second)
+    {
+        return NJkrCurvature::CVector3(
+            first.x + second.x,
+            first.y + second.y,
+            first.z + second.z);
+    }
+
+    NJkrCurvature::CVector3 lookupSubtract(
+        const NJkrCurvature::CVector3& first,
+        const NJkrCurvature::CVector3& second)
+    {
+        return NJkrCurvature::CVector3(
+            first.x - second.x,
+            first.y - second.y,
+            first.z - second.z);
+    }
+
+    NJkrCurvature::CVector3 lookupMultiply(
+        const NJkrCurvature::CVector3& value,
+        double scale)
+    {
+        return NJkrCurvature::CVector3(
+            value.x * scale, value.y * scale, value.z * scale);
+    }
+
+    double lookupDot(const NJkrCurvature::CVector3& first,
+                     const NJkrCurvature::CVector3& second)
+    {
+        return first.x * second.x +
+               first.y * second.y +
+               first.z * second.z;
+    }
+
+    NJkrCurvature::CVector3 lookupCross(
+        const NJkrCurvature::CVector3& first,
+        const NJkrCurvature::CVector3& second)
+    {
+        return NJkrCurvature::CVector3(
+            first.y * second.z - first.z * second.y,
+            first.z * second.x - first.x * second.z,
+            first.x * second.y - first.y * second.x);
+    }
+
+    double lookupLengthSquared(const NJkrCurvature::CVector3& value)
+    {
+        return lookupDot(value, value);
+    }
+
+    bool normaliseLookupVector(NJkrCurvature::CVector3& value)
+    {
+        const double lengthSquared = lookupLengthSquared(value);
+        if (!std::isfinite(lengthSquared) ||
+            lengthSquared <= VECTOR_EPS_SQUARED)
+        {
+            return false;
+        }
+        value = lookupMultiply(value, 1.0 / std::sqrt(lengthSquared));
+        return std::isfinite(value.x) &&
+               std::isfinite(value.y) &&
+               std::isfinite(value.z);
+    }
+
+    double pointSegmentDistanceSquared(
+        const NJkrCurvature::CVector3& point,
+        const NJkrCurvature::CVector3& first,
+        const NJkrCurvature::CVector3& second)
+    {
+        const NJkrCurvature::CVector3 edge =
+            lookupSubtract(second, first);
+        const double edgeLengthSquared = lookupLengthSquared(edge);
+        if (!std::isfinite(edgeLengthSquared) ||
+            edgeLengthSquared <= VECTOR_EPS_SQUARED)
+        {
+            return lookupLengthSquared(lookupSubtract(point, first));
+        }
+        const double parameter = std::max(0.0, std::min(1.0,
+            lookupDot(lookupSubtract(point, first), edge) /
+            edgeLengthSquared));
+        return lookupLengthSquared(lookupSubtract(
+            point, lookupAdd(first, lookupMultiply(edge, parameter))));
+    }
+
+    double pointTriangleDistanceSquared(
+        const NJkrCurvature::CVector3& point,
+        const NJkrCurvature::CVector3& vertex0,
+        const NJkrCurvature::CVector3& vertex1,
+        const NJkrCurvature::CVector3& vertex2)
+    {
+        const NJkrCurvature::CVector3 edge01 =
+            lookupSubtract(vertex1, vertex0);
+        const NJkrCurvature::CVector3 edge02 =
+            lookupSubtract(vertex2, vertex0);
+        NJkrCurvature::CVector3 normal = lookupCross(edge01, edge02);
+        const double normalLengthSquared = lookupLengthSquared(normal);
+        if (!std::isfinite(normalLengthSquared) ||
+            normalLengthSquared <= VECTOR_EPS_SQUARED)
+        {
+            return std::min(
+                pointSegmentDistanceSquared(point, vertex0, vertex1),
+                std::min(
+                    pointSegmentDistanceSquared(point, vertex1, vertex2),
+                    pointSegmentDistanceSquared(point, vertex2, vertex0)));
+        }
+
+        const double signedScale = lookupDot(
+            lookupSubtract(point, vertex0), normal) / normalLengthSquared;
+        const NJkrCurvature::CVector3 projected = lookupSubtract(
+            point, lookupMultiply(normal, signedScale));
+        const NJkrCurvature::CVector3 projectedOffset =
+            lookupSubtract(projected, vertex0);
+        const double dot00 = lookupDot(edge01, edge01);
+        const double dot01 = lookupDot(edge01, edge02);
+        const double dot11 = lookupDot(edge02, edge02);
+        const double dot20 = lookupDot(projectedOffset, edge01);
+        const double dot21 = lookupDot(projectedOffset, edge02);
+        const double denominator = dot00 * dot11 - dot01 * dot01;
+        if (std::isfinite(denominator) &&
+            std::fabs(denominator) > VECTOR_EPS_SQUARED)
+        {
+            const double firstWeight =
+                (dot11 * dot20 - dot01 * dot21) / denominator;
+            const double secondWeight =
+                (dot00 * dot21 - dot01 * dot20) / denominator;
+            if (firstWeight >= -1.0e-10 &&
+                secondWeight >= -1.0e-10 &&
+                firstWeight + secondWeight <= 1.0 + 1.0e-10)
+            {
+                return lookupLengthSquared(lookupSubtract(point, projected));
+            }
+        }
+
+        return std::min(
+            pointSegmentDistanceSquared(point, vertex0, vertex1),
+            std::min(
+                pointSegmentDistanceSquared(point, vertex1, vertex2),
+                pointSegmentDistanceSquared(point, vertex2, vertex0)));
+    }
+
     bool buildGeometryCurvatureCache(
         NApiCore::IGeometryManagerApi_1_4* geometryManager,
         const char* geometryName,
         const NJkrCurvature::SCurvatureBuildOptions& options,
-        NJkrCurvature::SGeometryCurvatureCache& cache)
+        NJkrCurvature::SGeometryCurvatureCache& cache,
+        SJKRGeometryTriangleLookup& lookup)
     {
+        lookup = SJKRGeometryTriangleLookup();
         if (geometryManager == 0 || geometryName == 0 ||
             geometryName[0] == '\0')
         {
@@ -337,9 +480,318 @@ namespace
                 triangleBuffer[index + 2]));
         }
 
-        return NJkrCurvature::buildGeometryCurvatureCache(
-            vertices, triangles, options, cache);
+        std::vector<NJkrCurvature::CVector3> globalVertices;
+        const double* globalMeshBuffer = 0;
+        if (geometryManager->getGeometryMesh(
+                geometryName, NApi::EPluginTransformSpace::GLOBAL,
+                globalMeshBuffer) &&
+            globalMeshBuffer != 0 &&
+            geometryManager->getSizeMeshBuffer(geometryName) ==
+                meshBufferSize)
+        {
+            globalVertices.reserve(meshBufferSize / 3);
+            for (unsigned int index = 0; index < meshBufferSize; index += 3)
+            {
+                globalVertices.push_back(NJkrCurvature::CVector3(
+                    globalMeshBuffer[index], globalMeshBuffer[index + 1],
+                    globalMeshBuffer[index + 2]));
+            }
+        }
+
+        if (!NJkrCurvature::buildGeometryCurvatureCache(
+                vertices, triangles, options, cache))
+        {
+            return false;
+        }
+
+        lookup.triangles.resize(triangles.size());
+        NJkrCurvature::CVector3 minimum = vertices[0];
+        NJkrCurvature::CVector3 maximum = vertices[0];
+        for (std::size_t vertexIndex = 1;
+             vertexIndex < vertices.size(); ++vertexIndex)
+        {
+            minimum.x = std::min(minimum.x, vertices[vertexIndex].x);
+            minimum.y = std::min(minimum.y, vertices[vertexIndex].y);
+            minimum.z = std::min(minimum.z, vertices[vertexIndex].z);
+            maximum.x = std::max(maximum.x, vertices[vertexIndex].x);
+            maximum.y = std::max(maximum.y, vertices[vertexIndex].y);
+            maximum.z = std::max(maximum.z, vertices[vertexIndex].z);
+        }
+        lookup.lengthScale = std::sqrt(lookupLengthSquared(
+            lookupSubtract(maximum, minimum)));
+        if (!std::isfinite(lookup.lengthScale) ||
+            lookup.lengthScale <= 0.0)
+        {
+            lookup.lengthScale = 1.0;
+        }
+
+        for (std::size_t triangleIndex = 0;
+             triangleIndex < triangles.size(); ++triangleIndex)
+        {
+            const NJkrCurvature::STriangle& triangle =
+                triangles[triangleIndex];
+            if (triangle.vertex0 >= vertices.size() ||
+                triangle.vertex1 >= vertices.size() ||
+                triangle.vertex2 >= vertices.size())
+            {
+                continue;
+            }
+            SJKRTriangleLookup& triangleLookup =
+                lookup.triangles[triangleIndex];
+            triangleLookup.localVertices[0] = vertices[triangle.vertex0];
+            triangleLookup.localVertices[1] = vertices[triangle.vertex1];
+            triangleLookup.localVertices[2] = vertices[triangle.vertex2];
+            triangleLookup.localCentroid = lookupMultiply(lookupAdd(
+                lookupAdd(triangleLookup.localVertices[0],
+                          triangleLookup.localVertices[1]),
+                triangleLookup.localVertices[2]), 1.0 / 3.0);
+            const NJkrCurvature::CVector3 twiceAreaNormal = lookupCross(
+                lookupSubtract(triangleLookup.localVertices[1],
+                               triangleLookup.localVertices[0]),
+                lookupSubtract(triangleLookup.localVertices[2],
+                               triangleLookup.localVertices[0]));
+            const double twiceArea = std::sqrt(
+                lookupLengthSquared(twiceAreaNormal));
+            if (std::isfinite(twiceArea) && twiceArea > 0.0)
+            {
+                triangleLookup.area = 0.5 * twiceArea;
+                triangleLookup.localNormal = lookupMultiply(
+                    twiceAreaNormal, 1.0 / twiceArea);
+            }
+
+            if (globalVertices.size() == vertices.size())
+            {
+                triangleLookup.initialGlobalCentroid = lookupMultiply(
+                    lookupAdd(lookupAdd(
+                        globalVertices[triangle.vertex0],
+                        globalVertices[triangle.vertex1]),
+                        globalVertices[triangle.vertex2]), 1.0 / 3.0);
+                triangleLookup.hasInitialGlobalCentroid = true;
+            }
+        }
+        return true;
     }
+}
+
+SJKRTriangleLookup::SJKRTriangleLookup()
+    : localVertices(), localCentroid(), initialGlobalCentroid(),
+      localNormal(), area(0.0), hasInitialGlobalCentroid(false)
+{
+}
+
+SJKRGeometryTriangleLookup::SJKRGeometryTriangleLookup()
+    : triangles(), lengthScale(1.0)
+{
+}
+
+bool CHertzMindlin::resolveGeometryTriangle(
+    const char* geometryName,
+    int globalTriangleId,
+    double triangleArea,
+    double trianglePositionX,
+    double trianglePositionY,
+    double trianglePositionZ,
+    double contactPointX,
+    double contactPointY,
+    double contactPointZ,
+    double geometryNormalX,
+    double geometryNormalY,
+    double geometryNormalZ,
+    const double orientation[9],
+    std::size_t& localTriangleId)
+{
+    localTriangleId = 0;
+    if (geometryName == 0 || geometryName[0] == '\0' ||
+        globalTriangleId < 0 || orientation == 0 ||
+        !std::isfinite(triangleArea) || triangleArea <= 0.0)
+    {
+        return false;
+    }
+
+    const double finiteInputs[] = {
+        trianglePositionX, trianglePositionY, trianglePositionZ,
+        contactPointX, contactPointY, contactPointZ,
+        geometryNormalX, geometryNormalY, geometryNormalZ
+    };
+    for (unsigned int index = 0;
+         index < sizeof(finiteInputs) / sizeof(finiteInputs[0]); ++index)
+    {
+        if (!std::isfinite(finiteInputs[index]))
+        {
+            return false;
+        }
+    }
+    for (unsigned int index = 0; index < 9; ++index)
+    {
+        if (!std::isfinite(orientation[index]))
+        {
+            return false;
+        }
+    }
+
+    std::lock_guard<std::mutex> mappingLock(
+        m_geometryTriangleMappingMutex);
+    const std::map<std::string,
+        NJkrCurvature::SGeometryCurvatureCache>::const_iterator curvature =
+        m_geometryCurvatureCaches.find(geometryName);
+    const std::map<std::string,
+        SJKRGeometryTriangleLookup>::const_iterator geometryLookup =
+        m_geometryTriangleLookups.find(geometryName);
+    if (curvature == m_geometryCurvatureCaches.end() ||
+        geometryLookup == m_geometryTriangleLookups.end() ||
+        geometryLookup->second.triangles.size() !=
+            curvature->second.triangles.size() ||
+        geometryLookup->second.triangles.empty())
+    {
+        return false;
+    }
+
+    std::map<int, std::size_t>& knownIds =
+        m_geometryTriangleIdMappings[geometryName];
+    const std::map<int, std::size_t>::const_iterator known =
+        knownIds.find(globalTriangleId);
+    if (known != knownIds.end())
+    {
+        if (known->second < curvature->second.triangles.size())
+        {
+            localTriangleId = known->second;
+            return true;
+        }
+        knownIds.erase(globalTriangleId);
+    }
+
+    const SJKRGeometryTriangleLookup& lookup = geometryLookup->second;
+    const NJkrCurvature::CVector3 trianglePosition(
+        trianglePositionX, trianglePositionY, trianglePositionZ);
+    const double areaTolerance = std::max(
+        1.0e-18, triangleArea * 1.0e-5);
+    const double positionMagnitude = std::max(1.0,
+        std::max(std::fabs(trianglePositionX),
+        std::max(std::fabs(trianglePositionY),
+                 std::fabs(trianglePositionZ))));
+    const double centroidTolerance = std::max(
+        lookup.lengthScale * 1.0e-8,
+        128.0 * std::numeric_limits<double>::epsilon() *
+            positionMagnitude);
+    const double centroidToleranceSquared =
+        centroidTolerance * centroidTolerance;
+    double nearestCentroidDistance =
+        std::numeric_limits<double>::infinity();
+    std::size_t nearestCentroidTriangle = 0;
+    for (std::size_t triangleIndex = 0;
+         triangleIndex < lookup.triangles.size(); ++triangleIndex)
+    {
+        const SJKRTriangleLookup& candidate =
+            lookup.triangles[triangleIndex];
+        if (!candidate.hasInitialGlobalCentroid ||
+            candidate.area <= 0.0 ||
+            std::fabs(candidate.area - triangleArea) > areaTolerance)
+        {
+            continue;
+        }
+        const double distanceSquared = lookupLengthSquared(lookupSubtract(
+            trianglePosition, candidate.initialGlobalCentroid));
+        if (distanceSquared < nearestCentroidDistance)
+        {
+            nearestCentroidDistance = distanceSquared;
+            nearestCentroidTriangle = triangleIndex;
+        }
+    }
+    if (nearestCentroidDistance <= centroidToleranceSquared)
+    {
+        knownIds[globalTriangleId] = nearestCentroidTriangle;
+        localTriangleId = nearestCentroidTriangle;
+        return true;
+    }
+
+    const NJkrCurvature::CVector3 globalRelativeContact(
+        contactPointX - trianglePositionX,
+        contactPointY - trianglePositionY,
+        contactPointZ - trianglePositionZ);
+    const NJkrCurvature::CVector3 localRelativeContact(
+        orientation[0] * globalRelativeContact.x +
+            orientation[3] * globalRelativeContact.y +
+            orientation[6] * globalRelativeContact.z,
+        orientation[1] * globalRelativeContact.x +
+            orientation[4] * globalRelativeContact.y +
+            orientation[7] * globalRelativeContact.z,
+        orientation[2] * globalRelativeContact.x +
+            orientation[5] * globalRelativeContact.y +
+            orientation[8] * globalRelativeContact.z);
+    NJkrCurvature::CVector3 localGeometryNormal(
+        orientation[0] * geometryNormalX +
+            orientation[3] * geometryNormalY +
+            orientation[6] * geometryNormalZ,
+        orientation[1] * geometryNormalX +
+            orientation[4] * geometryNormalY +
+            orientation[7] * geometryNormalZ,
+        orientation[2] * geometryNormalX +
+            orientation[5] * geometryNormalY +
+            orientation[8] * geometryNormalZ);
+    if (!normaliseLookupVector(localGeometryNormal))
+    {
+        return false;
+    }
+
+    double bestScore = std::numeric_limits<double>::infinity();
+    std::size_t bestTriangle = 0;
+    bool foundTriangle = false;
+    for (std::size_t triangleIndex = 0;
+         triangleIndex < lookup.triangles.size(); ++triangleIndex)
+    {
+        const SJKRTriangleLookup& candidate =
+            lookup.triangles[triangleIndex];
+        if (candidate.area <= 0.0 ||
+            std::fabs(candidate.area - triangleArea) > areaTolerance)
+        {
+            continue;
+        }
+        const double normalAlignment = std::fabs(lookupDot(
+            candidate.localNormal, localGeometryNormal));
+        if (!std::isfinite(normalAlignment) || normalAlignment < 0.90)
+        {
+            continue;
+        }
+        const NJkrCurvature::CVector3 centered0 = lookupSubtract(
+            candidate.localVertices[0], candidate.localCentroid);
+        const NJkrCurvature::CVector3 centered1 = lookupSubtract(
+            candidate.localVertices[1], candidate.localCentroid);
+        const NJkrCurvature::CVector3 centered2 = lookupSubtract(
+            candidate.localVertices[2], candidate.localCentroid);
+        const double distanceSquared = pointTriangleDistanceSquared(
+            localRelativeContact, centered0, centered1, centered2);
+        const double triangleLengthScale = std::sqrt(
+            std::max(candidate.area, 1.0e-30));
+        const double distanceTolerance = std::max(
+            lookup.lengthScale * 1.0e-10,
+            triangleLengthScale * 1.0e-5);
+        if (!std::isfinite(distanceSquared) ||
+            distanceSquared > distanceTolerance * distanceTolerance)
+        {
+            continue;
+        }
+        const double relativeAreaError =
+            std::fabs(candidate.area - triangleArea) / triangleArea;
+        const double score =
+            distanceSquared /
+                std::max(candidate.area, 1.0e-30) +
+            (1.0 - normalAlignment) * (1.0 - normalAlignment) +
+            relativeAreaError * relativeAreaError;
+        if (score < bestScore)
+        {
+            bestScore = score;
+            bestTriangle = triangleIndex;
+            foundTriangle = true;
+        }
+    }
+    if (!foundTriangle)
+    {
+        return false;
+    }
+
+    knownIds[globalTriangleId] = bestTriangle;
+    localTriangleId = bestTriangle;
+    return true;
 }
 
 const string CHertzMindlin::PREFS_FILE = "jkr_prefs.txt";
@@ -369,7 +821,9 @@ CHertzMindlin::CHertzMindlin() :
     m_geometryCurvatures(),
     m_defaultCurvatureOptions(),
     m_geometryCurvatureCaches(),
-    m_geometryTriangleOffsets(),
+    m_geometryTriangleLookups(),
+    m_geometryTriangleIdMappings(),
+    m_geometryTriangleMappingMutex(),
     m_geomMgr(0),
     m_geometryPropertyManager(0),
     m_adhesionPropertyIndex(NApi::NO_ID),
@@ -859,7 +1313,8 @@ bool CHertzMindlin::starting(NApiCore::IApiManager_1_0& apiManager, int numThrea
 {
     (void)numThreads;
     m_geometryCurvatureCaches.clear();
-    m_geometryTriangleOffsets.clear();
+    m_geometryTriangleLookups.clear();
+    m_geometryTriangleIdMappings.clear();
     m_adhesionPropertyIndex = NApi::NO_ID;
     m_frictionPropertyIndex = NApi::NO_ID;
 
@@ -895,7 +1350,6 @@ bool CHertzMindlin::starting(NApiCore::IApiManager_1_0& apiManager, int numThrea
         std::vector<char> names(static_cast<std::size_t>(nameBufferSize), '\0');
         const int geometryCount = m_geomMgr->getAllGeometryNames(&names[0]);
         std::size_t namePosition = 0;
-        std::size_t firstTriangleId = 0;
         for (int geometryIndex = 0;
              geometryIndex < geometryCount && namePosition < names.size();
              ++geometryIndex)
@@ -908,14 +1362,8 @@ bool CHertzMindlin::starting(NApiCore::IApiManager_1_0& apiManager, int numThrea
                 break;
             }
 
-            // EDEM supplies elem2Id as a deck-global triangle ID. Geometry
-            // Manager exposes one local triangle-node buffer per geometry, in
-            // the same geometry order, so retain the cumulative first ID for
-            // the contact-time global-to-local conversion.
-            m_geometryTriangleOffsets.insert(std::make_pair(
-                string(geometryName), firstTriangleId));
             NJkrCurvature::SGeometryCurvatureCache cache;
-            std::size_t triangleCount = 0;
+            SJKRGeometryTriangleLookup triangleLookup;
             CGeometryCurvatureList::SDefinition definition;
             NJkrCurvature::SCurvatureBuildOptions curvatureOptions =
                 m_defaultCurvatureOptions;
@@ -926,28 +1374,14 @@ bool CHertzMindlin::starting(NApiCore::IApiManager_1_0& apiManager, int numThrea
                 curvatureOptions = definition.automaticOptions;
             }
             if (buildGeometryCurvatureCache(
-                    m_geomMgr, geometryName, curvatureOptions, cache))
+                    m_geomMgr, geometryName, curvatureOptions, cache,
+                    triangleLookup))
             {
-                triangleCount = cache.triangles.size();
                 m_geometryCurvatureCaches.insert(std::make_pair(
                     string(geometryName), cache));
+                m_geometryTriangleLookups.insert(std::make_pair(
+                    string(geometryName), triangleLookup));
             }
-            else
-            {
-                // Geometry Manager transfers buffers on demand. Request the
-                // current geometry's nodes before reading its size; otherwise
-                // the size can still describe the previously transferred
-                // geometry.
-                const unsigned int* triangleNodes =
-                    m_geomMgr->getAllTriangleNodes(geometryName);
-                const unsigned int triangleNodeCount =
-                    m_geomMgr->getSizeTriangleNodeBuffer(geometryName);
-                if (triangleNodes != 0 && triangleNodeCount % 3 == 0)
-                {
-                    triangleCount = triangleNodeCount / 3;
-                }
-            }
-            firstTriangleId += triangleCount;
             namePosition += nameLength + 1;
         }
     }
@@ -959,7 +1393,8 @@ bool CHertzMindlin::starting(NApiCore::IApiManager_1_0& apiManager, int numThrea
 void CHertzMindlin::stopping(NApiCore::IApiManager_1_0& apiManager)
 {
     m_geometryCurvatureCaches.clear();
-    m_geometryTriangleOffsets.clear();
+    m_geometryTriangleLookups.clear();
+    m_geometryTriangleIdMappings.clear();
     m_adhesionPropertyIndex = NApi::NO_ID;
     m_frictionPropertyIndex = NApi::NO_ID;
     if (m_geometryPropertyManager != 0)
@@ -1313,22 +1748,21 @@ NApi::ECalculateResult CHertzMindlin::calculateForce(
                 geometryCache = elem2Type != 0
                     ? m_geometryCurvatureCaches.find(elem2Type)
                     : m_geometryCurvatureCaches.end();
-            const std::map<string, std::size_t>::const_iterator
-                geometryOffset = elem2Type != 0
-                    ? m_geometryTriangleOffsets.find(elem2Type)
-                    : m_geometryTriangleOffsets.end();
             std::size_t localTriangleId = 0;
             if (geometryCache != m_geometryCurvatureCaches.end() &&
-                geometryOffset != m_geometryTriangleOffsets.end() &&
-                elem2Id >= 0 &&
-                static_cast<std::size_t>(elem2Id) >= geometryOffset->second &&
-                (localTriangleId = static_cast<std::size_t>(elem2Id) -
-                    geometryOffset->second) <
+                resolveGeometryTriangle(
+                    elem2Type, elem2Id, elem2Area,
+                    elem2PosX, elem2PosY, elem2PosZ,
+                    contactPointX, contactPointY, contactPointZ,
+                    -unitCPVect.dx(), -unitCPVect.dy(), -unitCPVect.dz(),
+                    elem2Orientation, localTriangleId) &&
+                localTriangleId <
                     geometryCache->second.triangles.size())
             {
-                // EDEM 2024 V2.3 supplies a deck-global geometry element ID;
-                // use the geometry's cumulative offset to address its local
-                // triangle-node buffer copied from Geometry Manager 1.4.
+                // EDEM supplies a deck-global triangle ID, while Geometry
+                // Manager 1.4 exposes only per-geometry local mesh buffers.
+                // Resolve the ID from the triangle centroid/shape once and
+                // retain the thread-safe mapping for subsequent contacts.
                 const NJkrCurvature::STriangleCurvature& triangleCurvature =
                     geometryCache->second.triangles[
                         localTriangleId];
